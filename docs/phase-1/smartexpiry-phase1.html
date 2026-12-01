@@ -1,0 +1,1146 @@
+<title>SmartExpiry Phase 1 Design</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: sticky table of contents on the left (desktop), long-form spec column on the right; stacks to one column on phones. */
+:root{
+  --bg:#f6f8f6; --surface:#ffffff; --sunk:#eef2ef; --fg:#17211c; --muted:#56625b; --line:#d6ded9;
+  --brand:#0f6b4f; --brand-soft:#e1f0e9; --amber:#b25e09; --amber-soft:#fbeedd; --red:#b3261e; --red-soft:#fbe5e3;
+  --code-bg:#f0f3f1;
+  --f-display:"Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+  --f-body:"Instrument Sans", "Segoe UI", system-ui, sans-serif;
+  --f-mono:"JetBrains Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#101613; --surface:#16201b; --sunk:#1c2822; --fg:#e4ece7; --muted:#9aaba1; --line:#2c3a33;
+  --brand:#5cc79c; --brand-soft:#173a2c; --amber:#f0a54a; --amber-soft:#3a2a14; --red:#f2857c; --red-soft:#3d1c19;
+  --code-bg:#0c120f; color-scheme:dark; } }
+:root[data-theme="dark"]{
+  --bg:#101613; --surface:#16201b; --sunk:#1c2822; --fg:#e4ece7; --muted:#9aaba1; --line:#2c3a33;
+  --brand:#5cc79c; --brand-soft:#173a2c; --amber:#f0a54a; --amber-soft:#3a2a14; --red:#f2857c; --red-soft:#3d1c19;
+  --code-bg:#0c120f; color-scheme:dark; }
+
+body{background:var(--bg);color:var(--fg);font-family:var(--f-body);font-size:15.5px;line-height:1.6;
+  padding-left:max(16px, env(safe-area-inset-left,0px));padding-right:max(16px, env(safe-area-inset-right,0px));}
+.shell{max-width:1240px;margin:0 auto;display:grid;grid-template-columns:230px minmax(0,1fr);gap:48px;padding-block:40px 80px}
+nav.toc{position:sticky;top:calc(env(safe-area-inset-top,0px) + 24px);align-self:start;max-height:calc(100vh - 48px);overflow:auto;font-size:13.5px}
+nav.toc .brandmark{font-family:var(--f-display);font-weight:700;font-size:20px;letter-spacing:-.01em;color:var(--fg);display:flex;align-items:center;gap:8px;margin-bottom:18px}
+nav.toc ol{list-style:none;margin:0;padding:0;display:grid;gap:2px;counter-reset:t}
+nav.toc li{counter-increment:t}
+nav.toc a{display:flex;gap:8px;color:var(--muted);text-decoration:none;padding:4px 8px;border-radius:6px}
+nav.toc a::before{content:counter(t);font-family:var(--f-mono);font-size:11.5px;min-width:16px;padding-top:2px;color:var(--brand)}
+nav.toc a:hover,nav.toc a:focus-visible{background:var(--sunk);color:var(--fg);outline:none}
+main{min-width:0}
+header.doc{border-bottom:1px solid var(--line);padding-bottom:28px;margin-bottom:12px}
+.eyebrow{font-family:var(--f-mono);font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--brand)}
+h1,h2,h3{font-family:var(--f-display);text-wrap:balance;letter-spacing:-.015em;line-height:1.15}
+h1{font-size:clamp(32px,5vw,48px);margin:10px 0 14px;font-weight:700}
+h2{font-size:28px;margin:0 0 6px;font-weight:700}
+h3{font-size:19px;margin:28px 0 8px;font-weight:600}
+.lede{font-size:18px;color:var(--muted);max-width:68ch;margin:0}
+.meta{display:flex;flex-wrap:wrap;gap:8px 20px;margin-top:20px;font-size:13px;color:var(--muted)}
+.meta b{color:var(--fg);font-weight:600}
+section{padding-top:44px;scroll-margin-top:16px}
+section > .num{font-family:var(--f-mono);font-size:12px;color:var(--brand);letter-spacing:.06em}
+p,li{max-width:72ch}
+p{margin:10px 0}
+ul,ol{padding-left:20px}
+a{color:var(--brand)}
+code{font-family:var(--f-mono);font-size:.86em;background:var(--code-bg);padding:1px 5px;border-radius:4px}
+pre.code{font-family:var(--f-mono);font-size:12.5px;line-height:1.55;background:var(--code-bg);border:1px solid var(--line);border-radius:8px;padding:16px;overflow-x:auto;margin:12px 0}
+.wrap{overflow-x:auto;margin:14px 0;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;background:var(--sunk);font-size:12.5px;letter-spacing:.02em;white-space:nowrap}
+tr:last-child td{border-bottom:none}
+td.c,th.c{text-align:center}
+.id{font-family:var(--f-mono);font-size:12px;color:var(--muted);white-space:nowrap}
+.diagram{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:18px;margin:16px 0;overflow-x:auto}
+.diagram figcaption{font-size:12.5px;color:var(--muted);margin-top:10px}
+pre.mermaid{margin:0;background:transparent;text-align:center}
+.offers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:18px 0}
+.offer{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:20px;min-width:0}
+.offer .tag{display:inline-block;font-family:var(--f-mono);font-size:11.5px;padding:2px 8px;border-radius:99px;background:var(--brand-soft);color:var(--brand);font-weight:500}
+.offer.b .tag{background:var(--amber-soft);color:var(--amber)}
+.offer h3{margin:10px 0 6px}
+.offer ul{margin:8px 0 0;font-size:14.5px}
+.rule{border-left:3px solid var(--amber);background:var(--amber-soft);padding:12px 16px;border-radius:0 8px 8px 0;margin:14px 0}
+.rule.red{border-color:var(--red);background:var(--red-soft)}
+.pill{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 8px;border-radius:99px;white-space:nowrap}
+.p-full{background:var(--brand-soft);color:var(--brand)}
+.p-scope{background:var(--amber-soft);color:var(--amber)}
+.p-none{color:var(--muted)}
+.tiers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:16px 0}
+.tier{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:18px;min-width:0;font-size:14px}
+.tier h3{margin:4px 0 8px;font-size:17px}
+.tier dl{margin:0;display:grid;gap:6px}
+.tier dt{font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-top:6px}
+.tier dd{margin:0}
+.phases{display:grid;gap:0;margin:16px 0;border-left:2px solid var(--line);padding-left:20px}
+.phase{position:relative;padding:4px 0 16px}
+.phase::before{content:"";position:absolute;left:-27px;top:10px;width:12px;height:12px;border-radius:50%;background:var(--surface);border:2px solid var(--line)}
+.phase.now::before{background:var(--brand);border-color:var(--brand)}
+.phase b{font-family:var(--f-display);font-size:16px}
+.phase span{color:var(--muted);font-size:14px;display:block}
+.approve{background:var(--brand-soft);border:1px solid var(--brand);border-radius:10px;padding:20px 22px;margin-top:20px}
+.approve h3{margin-top:0}
+details{margin:12px 0}
+summary{cursor:pointer;font-weight:600;color:var(--brand)}
+summary:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.num-t{font-variant-numeric:tabular-nums}
+@media (max-width:900px){
+  .shell{grid-template-columns:minmax(0,1fr);gap:8px;padding-block:24px 60px}
+  nav.toc{position:static;max-height:none;border-bottom:1px solid var(--line);padding-bottom:16px}
+  nav.toc ol{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .offers,.tiers{grid-template-columns:minmax(0,1fr)}
+}
+@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+html{scroll-behavior:smooth}
+</style>
+
+<div class="shell">
+<nav class="toc" aria-label="Contents">
+  <div class="brandmark">
+    <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="17" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M2 9h20M7 2v4M17 2v4" stroke="currentColor" stroke-width="2" fill="none"/><path d="M8 15l3 3 5-6" stroke="#2e9d73" stroke-width="2.2" fill="none" stroke-linecap="round"/></svg>
+    SmartExpiry
+  </div>
+  <ol>
+    <li><a href="#offerings">Two offerings</a></li>
+    <li><a href="#scope">Scope &amp; assumptions</a></li>
+    <li><a href="#roles">Roles &amp; permissions</a></li>
+    <li><a href="#fr">Functional requirements</a></li>
+    <li><a href="#nfr">Non-functional</a></li>
+    <li><a href="#usecases">Use cases</a></li>
+    <li><a href="#arch">Solution architecture</a></li>
+    <li><a href="#modules">Module dependencies</a></li>
+    <li><a href="#erd">ER diagram</a></li>
+    <li><a href="#schema">Initial schema</a></li>
+    <li><a href="#api">API architecture</a></li>
+    <li><a href="#flows">Key flows</a></li>
+    <li><a href="#hosting">Hosting architecture</a></li>
+    <li><a href="#commercial">Commercial model</a></li>
+    <li><a href="#roadmap">Roadmap</a></li>
+    <li><a href="#decisions">Decisions for approval</a></li>
+  </ol>
+</nav>
+
+<main>
+<header class="doc">
+  <div class="eyebrow">Phase 1 · Business analysis &amp; system design</div>
+  <h1>SmartExpiry: Software Requirements &amp; System Design</h1>
+  <p class="lede">A shared platform for Indian supermarkets, grocery shops and households that tracks every batch of every product from goods receipt to the customer's kitchen shelf, and reminds people before it expires.</p>
+  <div class="meta"><span><b>Version</b> 1.0 draft</span><span><b>Date</b> 1 Dec 2026</span><span><b>Status</b> Awaiting approval</span><span><b>Next</b> Phase 2 · UI/UX &amp; foundation</span></div>
+</header>
+
+<!-- 1 -->
+<section id="offerings">
+<div class="num">01</div>
+<h2>Two commercial offerings, one platform</h2>
+<p>SmartExpiry sells two products built on the same backend. Both use one product master, one batch model, one inventory ledger and one reminder engine. The difference is where the bill is created.</p>
+<div class="offers">
+  <div class="offer a">
+    <span class="tag">Offering A</span>
+    <h3>SmartExpiry Integration Module</h3>
+    <p style="margin:0;color:var(--muted);font-size:14px">For retailers who keep their current billing software.</p>
+    <ul>
+      <li>Their POS pushes completed bills to us over REST or webhooks, or we poll their API.</li>
+      <li>We map their item codes to our product master and their batches to our batch records.</li>
+      <li>Customers are identified by mobile number on the bill, with consent.</li>
+      <li>Customer inventories fill automatically; reminders go out on schedule.</li>
+      <li>Retailer gets expiry analytics without changing their checkout.</li>
+      <li>Fallback when the POS sends no batch data: customer scans GS1 code or OCRs the pack date.</li>
+    </ul>
+  </div>
+  <div class="offer b">
+    <span class="tag">Offering B</span>
+    <h3>Smart POS + SmartExpiry</h3>
+    <p style="margin:0;color:var(--muted);font-size:14px">For retailers buying new billing software.</p>
+    <ul>
+      <li>Full POS: barcode billing, GST invoices, UPI/cash/card recording, returns, shifts.</li>
+      <li>Purchasing, suppliers, goods receipt with batch and expiry capture.</li>
+      <li>Batch-wise inventory with FEFO pick suggestions at the counter.</li>
+      <li>Multi-store, stock transfers, wastage and reconciliation.</li>
+      <li>Every sale already knows its batch, so customer reminders use verified expiry dates.</li>
+      <li>Works offline and syncs when the connection returns.</li>
+    </ul>
+  </div>
+</div>
+<figure class="diagram">
+<pre class="mermaid">
+flowchart LR
+  subgraph A["Offering A: Integration Module"]
+    EP["Retailer's existing POS"] -->|"REST / webhook / poll"| IE["Integration Engine"]
+  end
+  subgraph B["Offering B: Smart POS"]
+    SP["SmartExpiry POS (web + offline)"] -->|"native events"| SALES["Sales &amp; Inventory"]
+  end
+  IE --> CORE
+  SALES --> CORE
+  subgraph CORE["Shared SmartExpiry Core"]
+    PM["Product Master"]
+    BM["Batch &amp; Expiry"]
+    CI["Customer Inventory"]
+    RE["Reminder Engine"]
+    AN["Analytics"]
+  end
+  CORE --> APP["Customer mobile app"]
+  CORE --> NOTIF["Push / Email / In-app"]
+  CORE --> PORTAL["Retailer &amp; Admin portal"]
+</pre>
+<figcaption>Both offerings feed the same core. A tenant can start on Offering A and later switch on Offering B without migrating data.</figcaption>
+</figure>
+<p>Licensing is a feature flag on the tenant (<code>offering = INTEGRATION | POS | BOTH</code>). A retailer can run Smart POS in one branch and keep their old POS, connected through the integration engine, in the others.</p>
+</section>
+
+<!-- 2 -->
+<section id="scope">
+<div class="num">02</div>
+<h2>Scope, stakeholders and assumptions</h2>
+<h3>In scope for version 1</h3>
+<ul>
+  <li>Web portal (React) for Super Admin, retailer staff and suppliers; web POS that runs offline as a PWA.</li>
+  <li>Customer app for Android and iOS (Expo) with scanning, OCR, inventory, family sharing and reminders.</li>
+  <li>NestJS API, PostgreSQL, Redis, BullMQ workers; deployable on any Linux host with Docker.</li>
+  <li>Integration API, webhook receiver and an SDK guide for third-party POS vendors.</li>
+</ul>
+<h3>Out of scope for version 1 (candidates for later)</h3>
+<ul>
+  <li>Payment gateway settlement. Version 1 records UPI, card and cash payments; it does not process them.</li>
+  <li>Government e-invoicing (IRN) and e-way bill submission. The data model holds the fields so it can be added for tenants above the turnover threshold.</li>
+  <li>Loyalty points, promotions engine, accounting ledger and Tally export.</li>
+  <li>Hardware drivers beyond keyboard-wedge barcode scanners and browser printing to 80 mm thermal printers.</li>
+</ul>
+<h3>Assumptions</h3>
+<ul>
+  <li>Most Indian FMCG packs carry only EAN-13 with no expiry. Expiry comes from the retailer's batch records, a GS1 DataMatrix where present (AI 17), or OCR of the printed date confirmed by the user.</li>
+  <li>GST rates and invoice rules change. Rates are stored per HSN with effective-from dates, never hard-coded. The rate table after the September 2025 rationalisation (0%, 5%, 18%, 40%) is the seed; a chartered accountant must review it before commercial launch.</li>
+  <li>Customers are identified by verified mobile number. Purchase linking requires the customer's opt-in per retailer, in line with the DPDP Act 2023.</li>
+</ul>
+</section>
+
+<!-- 3 -->
+<section id="roles">
+<div class="num">03</div>
+<h2>User roles and permissions</h2>
+<p>Permissions are granted to roles, and roles are assigned to a user at a scope: platform, tenant, or a specific store. A Store Manager at the Koramangala branch cannot see the Indiranagar branch unless given a second assignment.</p>
+<div class="wrap"><table>
+<thead><tr><th>Capability</th><th class="c">Super Admin</th><th class="c">Retailer Admin</th><th class="c">Store Mgr</th><th class="c">Cashier</th><th class="c">Inventory Mgr</th><th class="c">Supplier</th><th class="c">Customer</th><th class="c">Family</th></tr></thead>
+<tbody>
+<tr><td>Manage tenants, subscriptions, plans</td><td class="c"><span class="pill p-full">All</span></td><td class="c"><span class="pill p-scope">Own plan</span></td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c p-none">–</td></tr>
+<tr><td>Stores, staff and roles</td><td class="c"><span class="pill p-full">All</span></td><td class="c"><span class="pill p-full">Tenant</span></td><td class="c"><span class="pill p-scope">Own store</span></td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c p-none">–</td></tr>
+<tr><td>Global product master</td><td class="c"><span class="pill p-full">Edit</span></td><td class="c"><span class="pill p-scope">Propose</span></td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c"><span class="pill p-scope">Propose</span></td><td class="c"><span class="pill p-scope">Propose</span></td><td class="c p-none">–</td><td class="c p-none">–</td></tr>
+<tr><td>Tenant catalogue and prices</td><td class="c p-none">Read</td><td class="c"><span class="pill p-full">Edit</span></td><td class="c"><span class="pill p-scope">Store price</span></td><td class="c p-none">Read</td><td class="c"><span class="pill p-full">Edit</span></td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c p-none">–</td></tr>
+<tr><td>Billing, returns</td><td class="c p-none">–</td><td class="c"><span class="pill p-full">Tenant</span></td><td class="c"><span class="pill p-full">Store, approve refunds</span></td><td class="c"><span class="pill p-scope">Own shift</span></td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c p-none">–</td></tr>
+<tr><td>Purchase orders, goods receipt</td><td class="c p-none">–</td><td class="c"><span class="pill p-full">Tenant</span></td><td class="c"><span class="pill p-full">Store</span></td><td class="c p-none">–</td><td class="c"><span class="pill p-full">Store</span></td><td class="c"><span class="pill p-scope">Own POs</span></td><td class="c p-none">–</td><td class="c p-none">–</td></tr>
+<tr><td>Batch expiry correction</td><td class="c p-none">Audit</td><td class="c"><span class="pill p-full">Yes</span></td><td class="c"><span class="pill p-full">Yes</span></td><td class="c p-none">–</td><td class="c"><span class="pill p-full">Yes</span></td><td class="c"><span class="pill p-scope">Own batches</span></td><td class="c p-none">–</td><td class="c p-none">–</td></tr>
+<tr><td>Stock adjustment, wastage, transfer</td><td class="c p-none">–</td><td class="c"><span class="pill p-full">Tenant</span></td><td class="c"><span class="pill p-full">Store</span></td><td class="c p-none">–</td><td class="c"><span class="pill p-full">Store</span></td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c p-none">–</td></tr>
+<tr><td>Reports</td><td class="c"><span class="pill p-full">Platform</span></td><td class="c"><span class="pill p-full">Tenant</span></td><td class="c"><span class="pill p-scope">Store</span></td><td class="c"><span class="pill p-scope">Own shift</span></td><td class="c"><span class="pill p-scope">Stock</span></td><td class="c"><span class="pill p-scope">Own supply</span></td><td class="c"><span class="pill p-scope">Personal</span></td><td class="c"><span class="pill p-scope">Household</span></td></tr>
+<tr><td>Integration keys and webhooks</td><td class="c"><span class="pill p-full">Monitor</span></td><td class="c"><span class="pill p-full">Tenant</span></td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c p-none">–</td></tr>
+<tr><td>Household inventory and reminders</td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c"><span class="pill p-full">Owner</span></td><td class="c"><span class="pill p-scope">As invited</span></td></tr>
+<tr><td>Consent to link purchases</td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c"><span class="pill p-full">Grant / revoke</span></td><td class="c p-none">–</td></tr>
+<tr><td>Audit log</td><td class="c"><span class="pill p-full">Platform</span></td><td class="c"><span class="pill p-full">Tenant</span></td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c p-none">–</td><td class="c p-none">–</td></tr>
+</tbody></table></div>
+<p>Customers and family members are platform-level identities, not tenant users. One customer can shop at many retailers; each retailer sees only the purchases made in its own stores, and only after consent.</p>
+</section>
+
+<!-- 4 -->
+<section id="fr">
+<div class="num">04</div>
+<h2>Functional requirements</h2>
+<p>Each requirement has an ID used in test cases from Phase 3 onward. Priority: <b>M</b> must for v1, <b>S</b> should, <b>C</b> could.</p>
+
+<h3>M1 · Tenant and retailer management</h3>
+<div class="wrap"><table><thead><tr><th>ID</th><th>Requirement</th><th>Pri</th></tr></thead><tbody>
+<tr><td class="id">FR-TEN-01</td><td>Retailer self-registers with legal name, GSTIN (validated format and checksum), PAN, contact; Super Admin approves.</td><td>M</td></tr>
+<tr><td class="id">FR-TEN-02</td><td>Tenant has stores; each store has address, state code (drives CGST/SGST vs IGST), GSTIN if separately registered, and optional warehouses.</td><td>M</td></tr>
+<tr><td class="id">FR-TEN-03</td><td>Subscription plan per tenant: offering, tier, store limit, user limit, trial end, status (trial, active, past due, suspended).</td><td>M</td></tr>
+<tr><td class="id">FR-TEN-04</td><td>Tenant settings: invoice number format per store, rounding rule, reminder defaults, FEFO strictness, offline window.</td><td>M</td></tr>
+<tr><td class="id">FR-TEN-05</td><td>Hosting tier and data region recorded per tenant; export of all tenant data as a portable archive for tier migration.</td><td>S</td></tr>
+</tbody></table></div>
+
+<h3>M2 · Product master</h3>
+<div class="wrap"><table><thead><tr><th>ID</th><th>Requirement</th><th>Pri</th></tr></thead><tbody>
+<tr><td class="id">FR-PRD-01</td><td>Global product record keyed by GTIN (normalised to 14 digits) with name, brand, category, image, HSN, UoM, net quantity.</td><td>M</td></tr>
+<tr><td class="id">FR-PRD-02</td><td>Tenant catalogue item references a global product and adds tenant-specific price, MRP, GST override, internal SKU and aliases.</td><td>M</td></tr>
+<tr><td class="id">FR-PRD-03</td><td>Duplicate prevention: unique GTIN; fuzzy match on name + brand + net quantity before creating a product without a GTIN.</td><td>M</td></tr>
+<tr><td class="id">FR-PRD-04</td><td>Loose items (rice, vegetables) use store-issued codes or weighing-scale barcodes (prefix 2x with embedded weight or price).</td><td>S</td></tr>
+<tr><td class="id">FR-PRD-05</td><td>Typical shelf life per product, used for reminder bucket selection and as a sanity check against entered expiry dates.</td><td>S</td></tr>
+</tbody></table></div>
+
+<h3>M3 · Batch and expiry</h3>
+<div class="wrap"><table><thead><tr><th>ID</th><th>Requirement</th><th>Pri</th></tr></thead><tbody>
+<tr><td class="id">FR-BAT-01</td><td>Each goods receipt line creates or matches a batch: batch number, mfg date, expiry date, best-before date, supplier, received qty, cost.</td><td>M</td></tr>
+<tr><td class="id">FR-BAT-02</td><td>One product can have any number of live batches with different expiry dates; stock is held per batch per location.</td><td>M</td></tr>
+<tr><td class="id">FR-BAT-03</td><td>Every quantity change writes an immutable stock movement (receipt, sale, return, transfer, adjustment, wastage).</td><td>M</td></tr>
+<tr><td class="id">FR-BAT-04</td><td>FEFO: when billing or transferring, suggest the batch with the earliest non-expired expiry; warn if a later batch is picked; block sale of expired batches unless overridden by a manager.</td><td>M</td></tr>
+<tr><td class="id">FR-BAT-05</td><td>Expiry correction requires a reason, keeps the old value in the audit log, and triggers rescheduling of all customer reminders tied to that batch.</td><td>M</td></tr>
+</tbody></table></div>
+
+<h3>M4 · Retail POS</h3>
+<div class="wrap"><table><thead><tr><th>ID</th><th>Requirement</th><th>Pri</th></tr></thead><tbody>
+<tr><td class="id">FR-POS-01</td><td>Scan or search to add items; quantity, line discount, bill discount; hold and recall bills.</td><td>M</td></tr>
+<tr><td class="id">FR-POS-02</td><td>GST computed per line from HSN rate; intra-state splits into CGST + SGST, inter-state uses IGST; tax-inclusive MRP pricing supported.</td><td>M</td></tr>
+<tr><td class="id">FR-POS-03</td><td>Split payments across cash, UPI (with reference no.), card (last 4 + approval code); change calculation.</td><td>M</td></tr>
+<tr><td class="id">FR-POS-04</td><td>Tax invoice with all mandatory fields; B2B invoice when buyer GSTIN entered; 80 mm thermal and A4 layouts; optional SMS/WhatsApp e-bill link.</td><td>M</td></tr>
+<tr><td class="id">FR-POS-05</td><td>Returns against original invoice, restocking to the original batch or to wastage; credit note generated.</td><td>M</td></tr>
+<tr><td class="id">FR-POS-06</td><td>Shift open/close with opening float, cash count, variance report; cashier login with PIN on shared terminals.</td><td>M</td></tr>
+<tr><td class="id">FR-POS-07</td><td>Offline billing for at least 72 hours using a pre-allocated invoice number block per terminal; queued sync with conflict reporting.</td><td>M</td></tr>
+<tr><td class="id">FR-POS-08</td><td>Customer lookup by mobile; if consented, the bill is linked to the customer's SmartExpiry inventory.</td><td>M</td></tr>
+</tbody></table></div>
+
+<h3>M5 · Inventory</h3>
+<div class="wrap"><table><thead><tr><th>ID</th><th>Requirement</th><th>Pri</th></tr></thead><tbody>
+<tr><td class="id">FR-INV-01</td><td>Suppliers with GSTIN, terms; purchase orders with approval; goods receipt against PO or direct.</td><td>M</td></tr>
+<tr><td class="id">FR-INV-02</td><td>Stock adjustments and wastage with reason codes (expired, damaged, pilferage, count variance) and valuation at batch cost.</td><td>M</td></tr>
+<tr><td class="id">FR-INV-03</td><td>Inter-store transfers with dispatch and receive steps; batch identity preserved.</td><td>M</td></tr>
+<tr><td class="id">FR-INV-04</td><td>Cycle counts and full reconciliation by location and batch.</td><td>S</td></tr>
+<tr><td class="id">FR-INV-05</td><td>Alerts: below reorder level; batches entering the retailer's near-expiry window (default 30/15/7 days); expired stock still on hand.</td><td>M</td></tr>
+</tbody></table></div>
+
+<h3>M6 · Integration engine</h3>
+<div class="wrap"><table><thead><tr><th>ID</th><th>Requirement</th><th>Pri</th></tr></thead><tbody>
+<tr><td class="id">FR-INT-01</td><td>Per-tenant integration connections with API keys (hashed), HMAC webhook secret, IP allowlist, and field mapping.</td><td>M</td></tr>
+<tr><td class="id">FR-INT-02</td><td>Transaction import endpoint accepts a bill with lines, optional batch/expiry, customer mobile; returns 202 and processes asynchronously.</td><td>M</td></tr>
+<tr><td class="id">FR-INT-03</td><td>Idempotency on <code>(connection, external_txn_id)</code> and on the <code>Idempotency-Key</code> header; replays return the original result.</td><td>M</td></tr>
+<tr><td class="id">FR-INT-04</td><td>Item matching: GTIN, then tenant SKU alias, then manual mapping queue for unknown items.</td><td>M</td></tr>
+<tr><td class="id">FR-INT-05</td><td>GS1 parser for element strings and DataMatrix: AI 01 GTIN, 10 batch, 11 mfg, 15 best before, 17 expiry, 21 serial; handles FNC1/GS separators and day "00".</td><td>M</td></tr>
+<tr><td class="id">FR-INT-06</td><td>Retry with exponential backoff, dead-letter queue, replay from the monitoring screen; per-connection health dashboard.</td><td>M</td></tr>
+<tr><td class="id">FR-INT-07</td><td>Receipt ingestion: photo or PDF of a bill, OCR to line items, user confirms before items enter the inventory.</td><td>S</td></tr>
+</tbody></table></div>
+
+<h3>M7 · Customer mobile app</h3>
+<div class="wrap"><table><thead><tr><th>ID</th><th>Requirement</th><th>Pri</th></tr></thead><tbody>
+<tr><td class="id">FR-APP-01</td><td>Sign-up and login with mobile OTP; profile, language, notification preferences.</td><td>M</td></tr>
+<tr><td class="id">FR-APP-02</td><td>Scan EAN-13, EAN-8, UPC-A, GS1 DataMatrix; GS1 codes auto-fill expiry and batch.</td><td>M</td></tr>
+<tr><td class="id">FR-APP-03</td><td>OCR of printed dates ("EXP 03/27", "Best before 6 months from mfg", "USE BY 12 JAN 2027"); always shown for confirmation, never saved silently.</td><td>M</td></tr>
+<tr><td class="id">FR-APP-04</td><td>Inventory grouped by expiry status (expired, today, this week, later) and by location (fridge, pantry, freezer).</td><td>M</td></tr>
+<tr><td class="id">FR-APP-05</td><td>Mark consumed (full or partial), discarded or removed; each stops reminders for that item.</td><td>M</td></tr>
+<tr><td class="id">FR-APP-06</td><td>Household sharing: invite family by mobile; shared inventory, per-member notification settings.</td><td>M</td></tr>
+<tr><td class="id">FR-APP-07</td><td>Purchase history from linked retailers; consent management per retailer.</td><td>M</td></tr>
+<tr><td class="id">FR-APP-08</td><td>Monthly wastage and savings summary.</td><td>S</td></tr>
+</tbody></table></div>
+
+<h3>M8 · Reminder engine</h3>
+<div class="wrap"><table><thead><tr><th>Shelf life (expiry − purchase)</th><th>Default reminder</th><th>Second reminder</th></tr></thead><tbody class="num-t">
+<tr><td>1–2 days</td><td>12 hours before expiry (6 h if shelf life under 24 h)</td><td>Morning of expiry day</td></tr>
+<tr><td>3–7 days</td><td>1 day before</td><td>Morning of expiry day</td></tr>
+<tr><td>8–30 days</td><td>3 days before</td><td>1 day before</td></tr>
+<tr><td>1–6 months</td><td>7 days before</td><td>2 days before</td></tr>
+<tr><td>6–12 months</td><td>14 days before</td><td>3 days before</td></tr>
+<tr><td>Above 12 months</td><td>30 days before</td><td>7 days before</td></tr>
+</tbody></table></div>
+<div class="wrap"><table><thead><tr><th>ID</th><th>Requirement</th><th>Pri</th></tr></thead><tbody>
+<tr><td class="id">FR-REM-01</td><td>Rules stored as versioned data, editable by Super Admin; customers can shift lead time, set quiet hours and choose channels.</td><td>M</td></tr>
+<tr><td class="id">FR-REM-02</td><td>Each reminder has a deterministic key <code>(item, rule_version, offset)</code>; a unique constraint and the BullMQ job ID prevent duplicates.</td><td>M</td></tr>
+<tr><td class="id">FR-REM-03</td><td>Expiry change cancels pending reminders and creates new ones in one transaction.</td><td>M</td></tr>
+<tr><td class="id">FR-REM-04</td><td>Consumed, discarded or removed items cancel pending reminders; the sender re-checks item status at send time as a second guard.</td><td>M</td></tr>
+<tr><td class="id">FR-REM-05</td><td>Daily digest groups same-day reminders into one notification per household member.</td><td>S</td></tr>
+<tr><td class="id">FR-REM-06</td><td>Notification log with channel, provider message ID, status (queued, sent, delivered, failed, opened).</td><td>M</td></tr>
+</tbody></table></div>
+
+<h3>M9 · Reports and M10 · Admin portal</h3>
+<p><b>Retailer:</b> sales by day, store, cashier, category and payment mode; GST summary (GSTR-1 style by HSN and rate); purchases; stock value; near-expiry and expired stock by batch; wastage value; best sellers; store comparison. <b>Customer:</b> expiring today, this week, monthly wastage, estimated savings, purchase history. <b>Super Admin:</b> tenants, subscriptions, platform volume, integration health, notification templates, global product moderation, audit log search.</p>
+</section>
+
+<!-- 5 -->
+<section id="nfr">
+<div class="num">05</div>
+<h2>Non-functional requirements</h2>
+<div class="wrap"><table><thead><tr><th>Area</th><th>Target</th></tr></thead><tbody>
+<tr><td>POS responsiveness</td><td>Scan-to-line under 150 ms from local cache; bill save under 300 ms online, instant offline.</td></tr>
+<tr><td>API latency</td><td>p95 under 300 ms for reads, under 600 ms for writes at Tier 2 load (50 concurrent terminals).</td></tr>
+<tr><td>Import throughput</td><td>2,000 bills per minute per worker node; backlog visible in the monitor.</td></tr>
+<tr><td>Availability</td><td>Tier 1 best effort, no SLA. Tier 2 target 99.5%. Tier 3 99.9% with multi-zone database.</td></tr>
+<tr><td>Recovery</td><td>Tier 2: daily full + WAL archiving, RPO 15 min, RTO 4 h. Tier 3: PITR, RPO 5 min, RTO 1 h, cross-region copy.</td></tr>
+<tr><td>Tenant isolation</td><td><code>tenant_id</code> on every tenant table, enforced by PostgreSQL row-level security plus a Prisma client extension; automated cross-tenant tests in CI.</td></tr>
+<tr><td>Security</td><td>OWASP ASVS L2; Argon2id passwords; short-lived JWT + rotating refresh tokens; TLS 1.2+; secrets in environment or vault; rate limiting on OTP and login.</td></tr>
+<tr><td>Privacy</td><td>DPDP Act 2023: purpose-specific consent, consent log, data export and erasure for customers; data stored in India for Tier 2 and Tier 3.</td></tr>
+<tr><td>Auditability</td><td>Append-only audit log for price, GST, expiry, stock, role and consent changes, with actor, before and after.</td></tr>
+<tr><td>Portability</td><td>No cloud-specific SDKs in core code. S3-compatible storage, SMTP email, FCM push behind adapters.</td></tr>
+<tr><td>Localisation</td><td>English first, Hindi and regional languages via i18n keys; INR formatting with lakh/crore grouping; IST by default, tenant timezone configurable.</td></tr>
+<tr><td>Accessibility</td><td>WCAG 2.1 AA on portal and app; POS fully keyboard-operable.</td></tr>
+<tr><td>Testability</td><td>Each module testable in isolation; 80% line coverage on domain services; Playwright smoke suite on every merge.</td></tr>
+</tbody></table></div>
+</section>
+
+<!-- 6 -->
+<section id="usecases">
+<div class="num">06</div>
+<h2>Business use cases</h2>
+<div class="wrap"><table><thead><tr><th>ID</th><th>Use case</th><th>Actor</th><th>Main flow</th></tr></thead><tbody>
+<tr><td class="id">UC-01</td><td>Onboard a retailer</td><td>Retailer Admin, Super Admin</td><td>Register → verify mobile/email → enter GSTIN → choose offering and tier → Super Admin approves → first store and users created.</td></tr>
+<tr><td class="id">UC-02</td><td>Receive goods with batches</td><td>Inventory Mgr</td><td>Open PO → scan item → enter or scan batch, mfg and expiry → system flags expiry shorter than retailer's minimum shelf life → post receipt → stock and batch created.</td></tr>
+<tr><td class="id">UC-03</td><td>Bill a customer</td><td>Cashier</td><td>Scan items → FEFO batch auto-picked → enter customer mobile → collect payment → print invoice → if consented, items appear in customer app within a minute.</td></tr>
+<tr><td class="id">UC-04</td><td>Bill while offline</td><td>Cashier</td><td>Network drops → POS keeps billing from local cache with reserved invoice numbers → network returns → queued bills sync → conflicts (e.g. stock went negative) shown to manager.</td></tr>
+<tr><td class="id">UC-05</td><td>Import a bill from an external POS</td><td>External POS</td><td>POS posts bill with Idempotency-Key → 202 Accepted → worker matches items and batches → links customer → inventory and reminders created → webhook ack to POS.</td></tr>
+<tr><td class="id">UC-06</td><td>Customer adds an item by scanning</td><td>Customer</td><td>Scan barcode → product found → if GS1, expiry filled; else take photo of date → OCR proposes date → customer confirms → reminders scheduled.</td></tr>
+<tr><td class="id">UC-07</td><td>Receive and act on a reminder</td><td>Customer, Family</td><td>Push arrives "Amul Taaza 500 ml expires tomorrow" → tap → mark consumed, or snooze → further reminders cancelled.</td></tr>
+<tr><td class="id">UC-08</td><td>Correct a wrong expiry</td><td>Store Mgr</td><td>Find batch → edit expiry with reason → audit entry written → affected customer items updated → reminders rescheduled → customers notified of the correction.</td></tr>
+<tr><td class="id">UC-09</td><td>Write off expired stock</td><td>Inventory Mgr</td><td>Open expiry alert → select batches → move to wastage with reason → valuation posted to wastage report.</td></tr>
+<tr><td class="id">UC-10</td><td>Share household inventory</td><td>Customer</td><td>Invite family by mobile → invitee accepts → both see and update the same inventory.</td></tr>
+<tr><td class="id">UC-11</td><td>Revoke consent</td><td>Customer</td><td>Settings → linked retailers → revoke → future bills no longer link; retailer loses access to the customer's linked history.</td></tr>
+<tr><td class="id">UC-12</td><td>Move tenant to a higher tier</td><td>Super Admin</td><td>Schedule migration → export tenant archive → import to target environment → verify row counts and checksums → switch DNS / API base → old data retained for 30 days.</td></tr>
+</tbody></table></div>
+</section>
+
+<!-- 7 -->
+<section id="arch">
+<div class="num">07</div>
+<h2>Solution architecture</h2>
+<p>A modular monolith: one NestJS codebase, one deployable API image and one worker image. Modules talk through service interfaces and an in-process event bus, never by reaching into each other's tables. Any module can later move to its own service by swapping the event bus for a queue.</p>
+<figure class="diagram">
+<pre class="mermaid">
+flowchart TB
+  subgraph Clients
+    WEB["Web portal&lt;br/&gt;React + Vite + TanStack Query"]
+    POS["Web POS (PWA)&lt;br/&gt;IndexedDB offline queue"]
+    MOB["Customer app&lt;br/&gt;Expo + ML Kit"]
+    EXT["External POS systems"]
+  end
+  EDGE["Cloudflare / Nginx&lt;br/&gt;TLS, WAF, rate limit"]
+  Clients --> EDGE
+  EXT --> EDGE
+  EDGE --> API
+  subgraph API["NestJS API (stateless, horizontally scalable)"]
+    AUTH["Auth &amp; RBAC guard"] --> TCTX["Tenant context&lt;br/&gt;sets app.tenant_id"]
+    TCTX --> MODS["Domain modules"]
+    MODS --> BUS["Domain event bus&lt;br/&gt;+ transactional outbox"]
+  end
+  BUS --> Q[("Redis&lt;br/&gt;BullMQ queues, cache, OTP")]
+  Q --> WRK
+  subgraph WRK["Worker process"]
+    W1["Import processor"]
+    W2["Reminder scheduler"]
+    W3["Notification sender"]
+    W4["Report aggregator"]
+    W5["OCR / receipt jobs"]
+  end
+  API --> PG[("PostgreSQL&lt;br/&gt;RLS per tenant")]
+  WRK --> PG
+  API --> S3[("S3-compatible storage&lt;br/&gt;R2 / S3 / MinIO")]
+  W3 --> FCM["Firebase Cloud Messaging"]
+  W3 --> SMTP["Email (SMTP / SES)"]
+  W3 --> SMS["SMS OTP provider"]
+</pre>
+<figcaption>Runtime view. The API and workers share one codebase and one database, deployed as separate containers.</figcaption>
+</figure>
+<h3>Key design choices</h3>
+<ul>
+  <li><b>Transactional outbox.</b> Domain events are written to an <code>outbox</code> table in the same transaction as the business change, then relayed to BullMQ. A sale can never commit without its reminder event, and vice versa.</li>
+  <li><b>Row-level security.</b> Each request opens a transaction that runs <code>SET LOCAL app.tenant_id</code>. PostgreSQL policies reject rows from other tenants even if application code forgets a filter.</li>
+  <li><b>Offline POS.</b> The PWA caches the store's catalogue, batches and prices. Bills get a client UUID and an invoice number from a block reserved per terminal (for example <code>KRM-T2-000501</code> to <code>000999</code>), so offline numbers never collide.</li>
+  <li><b>On-device scanning.</b> ML Kit barcode and text recognition run on the phone; only the parsed result and, when the user chooses, the image are sent to the server.</li>
+  <li><b>Monorepo.</b> pnpm workspaces + Turborepo: <code>apps/api</code>, <code>apps/worker</code>, <code>apps/web</code>, <code>apps/mobile</code>, <code>packages/shared</code> (types, GS1 parser, GST calculator, reminder rules), <code>packages/db</code> (Prisma).</li>
+</ul>
+</section>
+
+<!-- 8 -->
+<section id="modules">
+<div class="num">08</div>
+<h2>Module dependency diagram</h2>
+<p>Arrows point from a module to the modules it depends on. Platform modules have no domain dependencies. No cycles are allowed; an ESLint boundary rule enforces this in CI.</p>
+<figure class="diagram">
+<pre class="mermaid">
+flowchart LR
+  subgraph Platform
+    IAM["Identity &amp; Access"]
+    TEN["Tenancy &amp; Subscription"]
+    AUD["Audit"]
+    NOT["Notification"]
+    FIL["File storage"]
+  end
+  subgraph Catalogue
+    PRD["Product Master"]
+    TAX["GST / Tax"]
+  end
+  subgraph Stock
+    BAT["Batch &amp; Expiry"]
+    INV["Inventory &amp; Purchasing"]
+  end
+  subgraph Commerce
+    POS["POS &amp; Sales"]
+    CUS["Customer &amp; Consent"]
+  end
+  subgraph Expiry["Consumer expiry"]
+    HH["Household Inventory"]
+    REM["Reminder Engine"]
+    SCAN["Scan / GS1 / OCR"]
+  end
+  INT["Integration Engine"]
+  RPT["Reports &amp; Analytics"]
+
+  TEN --> IAM
+  PRD --> TAX
+  BAT --> PRD
+  INV --> BAT
+  INV --> TEN
+  POS --> INV
+  POS --> TAX
+  POS --> CUS
+  CUS --> IAM
+  INT --> PRD
+  INT --> BAT
+  INT --> CUS
+  INT --> SCAN
+  HH --> PRD
+  HH --> CUS
+  HH --> SCAN
+  REM --> HH
+  REM --> NOT
+  RPT --> POS
+  RPT --> INV
+  RPT --> HH
+  POS -.->|"SaleCompleted event"| HH
+  INT -.->|"PurchaseImported event"| HH
+  BAT -.->|"ExpiryCorrected event"| REM
+</pre>
+<figcaption>Solid arrows are compile-time dependencies. Dotted arrows are events, so Household Inventory never imports POS or Integration code. Audit and File storage are used by every module and are omitted from the arrows.</figcaption>
+</figure>
+</section>
+
+<!-- 9 -->
+<section id="erd">
+<div class="num">09</div>
+<h2>Database ER diagram</h2>
+<p>Two halves. The retailer side is tenant-scoped and protected by row-level security. The consumer side belongs to the customer and is linked to the retailer side only through consented purchase records.</p>
+<figure class="diagram">
+<pre class="mermaid">
+erDiagram
+  TENANT ||--o{ STORE : has
+  TENANT ||--|| SUBSCRIPTION : holds
+  TENANT ||--o{ USER_ROLE : grants
+  USER ||--o{ USER_ROLE : has
+  STORE ||--o{ LOCATION : contains
+  PRODUCT ||--o{ TENANT_PRODUCT : "listed as"
+  TENANT ||--o{ TENANT_PRODUCT : sells
+  TAX_RATE ||--o{ PRODUCT : "HSN rate"
+  TENANT_PRODUCT ||--o{ BATCH : "stocked in"
+  SUPPLIER ||--o{ BATCH : supplies
+  BATCH ||--o{ STOCK_LEVEL : "held at"
+  LOCATION ||--o{ STOCK_LEVEL : holds
+  BATCH ||--o{ STOCK_MOVEMENT : records
+  PURCHASE_ORDER ||--o{ GOODS_RECEIPT : "received by"
+  GOODS_RECEIPT ||--o{ GRN_LINE : contains
+  GRN_LINE }o--|| BATCH : "creates or tops up"
+  STORE ||--o{ SALE : bills
+  SALE ||--o{ SALE_LINE : contains
+  SALE_LINE }o--|| BATCH : "sold from"
+  SALE ||--o{ PAYMENT : "paid by"
+  SHIFT ||--o{ SALE : includes
+  INTEGRATION_CONNECTION ||--o{ IMPORTED_TRANSACTION : receives
+  IMPORTED_TRANSACTION }o--o| SALE : "normalised into"
+</pre>
+<figcaption>Retailer side (all tables carry tenant_id).</figcaption>
+</figure>
+<figure class="diagram">
+<pre class="mermaid">
+erDiagram
+  CUSTOMER ||--o{ HOUSEHOLD_MEMBER : "belongs via"
+  HOUSEHOLD ||--o{ HOUSEHOLD_MEMBER : has
+  CUSTOMER ||--o{ RETAILER_CONSENT : grants
+  TENANT ||--o{ RETAILER_CONSENT : receives
+  HOUSEHOLD ||--o{ HOUSEHOLD_ITEM : owns
+  PRODUCT ||--o{ HOUSEHOLD_ITEM : identifies
+  BATCH |o--o{ HOUSEHOLD_ITEM : "verified expiry from"
+  SALE_LINE |o--o{ HOUSEHOLD_ITEM : "purchased as"
+  HOUSEHOLD_ITEM ||--o{ EXPIRY_CHANGE : "audited by"
+  HOUSEHOLD_ITEM ||--o{ REMINDER : schedules
+  REMINDER_RULE ||--o{ REMINDER : generates
+  REMINDER ||--o{ NOTIFICATION : "delivered as"
+  CUSTOMER ||--o{ DEVICE_TOKEN : registers
+  CUSTOMER ||--o{ REMINDER_PREFERENCE : sets
+</pre>
+<figcaption>Consumer side. A household item keeps its own expiry date even when it came from a retailer batch; the expiry source (batch, GS1, OCR-confirmed, manual) is stored with it.</figcaption>
+</figure>
+</section>
+
+<!-- 10 -->
+<section id="schema">
+<div class="num">10</div>
+<h2>Initial database schema</h2>
+<p>Prisma schema for the core tables. Money is stored as integer paise; quantities as <code>Decimal(12,3)</code> to support loose items by weight. Every tenant table has <code>tenantId</code> as the first column of its composite indexes.</p>
+<details open>
+<summary>schema.prisma (core, v0.1)</summary>
+<pre class="code">generator client { provider = "prisma-client-js" }
+datasource db { provider = "postgresql"; url = env("DATABASE_URL") }
+
+enum Offering        { INTEGRATION POS BOTH }
+enum HostingTier     { PILOT SHARED ENTERPRISE }
+enum TenantStatus    { PENDING TRIAL ACTIVE PAST_DUE SUSPENDED }
+enum RoleCode        { SUPER_ADMIN RETAILER_ADMIN STORE_MANAGER CASHIER INVENTORY_MANAGER SUPPLIER }
+enum MovementType    { RECEIPT SALE RETURN TRANSFER_OUT TRANSFER_IN ADJUSTMENT WASTAGE }
+enum ExpirySource    { RETAILER_BATCH GS1 OCR_CONFIRMED MANUAL POS_IMPORT }
+enum ItemStatus      { ACTIVE CONSUMED DISCARDED REMOVED }
+enum ReminderStatus  { PENDING QUEUED SENT CANCELLED FAILED }
+enum ImportStatus    { RECEIVED PROCESSING COMPLETED PARTIAL FAILED DUPLICATE }
+
+model Tenant {
+  id           String       @id @default(uuid()) @db.Uuid
+  legalName    String
+  gstin        String?      @unique
+  offering     Offering
+  hostingTier  HostingTier  @default(PILOT)
+  status       TenantStatus @default(PENDING)
+  settings     Json         @default("{}")
+  createdAt    DateTime     @default(now())
+  stores       Store[]
+  subscription Subscription?
+}
+
+model Subscription {
+  id         String   @id @default(uuid()) @db.Uuid
+  tenantId   String   @unique @db.Uuid
+  plan       String
+  storeLimit Int
+  userLimit  Int
+  trialEndsAt DateTime?
+  renewsAt   DateTime?
+  tenant     Tenant   @relation(fields: [tenantId], references: [id])
+}
+
+model Store {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @db.Uuid
+  code      String                 // "KRM" – used in invoice numbers
+  name      String
+  stateCode String   @db.Char(2)   // "29" Karnataka – drives CGST/SGST vs IGST
+  gstin     String?
+  timezone  String   @default("Asia/Kolkata")
+  tenant    Tenant   @relation(fields: [tenantId], references: [id])
+  locations Location[]
+  @@unique([tenantId, code])
+}
+
+model Location {                     // shop floor, back store, warehouse
+  id       String @id @default(uuid()) @db.Uuid
+  tenantId String @db.Uuid
+  storeId  String @db.Uuid
+  name     String
+  store    Store  @relation(fields: [storeId], references: [id])
+  @@index([tenantId, storeId])
+}
+
+model User {                         // staff and supplier logins
+  id           String   @id @default(uuid()) @db.Uuid
+  email        String?  @unique
+  mobile       String?  @unique
+  passwordHash String?
+  posPinHash   String?
+  isActive     Boolean  @default(true)
+  roles        UserRole[]
+}
+
+model UserRole {
+  id       String   @id @default(uuid()) @db.Uuid
+  userId   String   @db.Uuid
+  tenantId String?  @db.Uuid        // null only for SUPER_ADMIN
+  storeId  String?  @db.Uuid        // null = whole tenant
+  role     RoleCode
+  user     User     @relation(fields: [userId], references: [id])
+  @@unique([userId, tenantId, storeId, role])
+}
+
+model TaxRate {
+  id            String   @id @default(uuid()) @db.Uuid
+  hsnCode       String
+  ratePct       Decimal  @db.Decimal(5,2)
+  cessPct       Decimal  @default(0) @db.Decimal(5,2)
+  effectiveFrom DateTime @db.Date
+  effectiveTo   DateTime? @db.Date
+  @@index([hsnCode, effectiveFrom])
+}
+
+model Product {                      // global master, not tenant-scoped
+  id             String  @id @default(uuid()) @db.Uuid
+  gtin           String? @unique @db.Char(14)
+  name           String
+  brand          String?
+  category       String?
+  hsnCode        String?
+  uom            String              // PCS, KG, L
+  netQuantity    String?             // "500 ml"
+  imageKey       String?
+  typicalShelfLifeDays Int?
+  isVerified     Boolean @default(false)
+  @@index([brand, name])
+}
+
+model TenantProduct {
+  id           String  @id @default(uuid()) @db.Uuid
+  tenantId     String  @db.Uuid
+  productId    String  @db.Uuid
+  sku          String?
+  aliases      String[]           // external POS item codes
+  mrpPaise     Int?
+  sellPaise    Int
+  costPaise    Int?
+  gstOverridePct Decimal? @db.Decimal(5,2)
+  reorderLevel Decimal? @db.Decimal(12,3)
+  product      Product @relation(fields: [productId], references: [id])
+  batches      Batch[]
+  @@unique([tenantId, productId])
+  @@index([tenantId, sku])
+}
+
+model Supplier {
+  id       String  @id @default(uuid()) @db.Uuid
+  tenantId String  @db.Uuid
+  name     String
+  gstin    String?
+  batches  Batch[]
+}
+
+model Batch {
+  id              String   @id @default(uuid()) @db.Uuid
+  tenantId        String   @db.Uuid
+  tenantProductId String   @db.Uuid
+  supplierId      String?  @db.Uuid
+  batchNo         String
+  mfgDate         DateTime? @db.Date
+  expiryDate      DateTime? @db.Date
+  bestBeforeDate  DateTime? @db.Date
+  receivedQty     Decimal  @db.Decimal(12,3)
+  costPaise       Int?
+  createdAt       DateTime @default(now())
+  tenantProduct   TenantProduct @relation(fields: [tenantProductId], references: [id])
+  supplier        Supplier? @relation(fields: [supplierId], references: [id])
+  @@unique([tenantId, tenantProductId, batchNo, expiryDate])
+  @@index([tenantId, expiryDate])         // FEFO and near-expiry scans
+}
+
+model StockLevel {
+  tenantId   String  @db.Uuid
+  batchId    String  @db.Uuid
+  locationId String  @db.Uuid
+  qty        Decimal @db.Decimal(12,3)
+  version    Int     @default(0)         // optimistic locking
+  @@id([batchId, locationId])
+  @@index([tenantId, locationId])
+}
+
+model StockMovement {                    // append-only ledger
+  id         BigInt       @id @default(autoincrement())
+  tenantId   String       @db.Uuid
+  batchId    String       @db.Uuid
+  locationId String       @db.Uuid
+  type       MovementType
+  qty        Decimal      @db.Decimal(12,3)   // signed
+  refType    String                             // SALE, GRN, ADJ…
+  refId      String       @db.Uuid
+  reason     String?
+  actorId    String?      @db.Uuid
+  at         DateTime     @default(now())
+  @@index([tenantId, batchId, at])
+}
+
+model Sale {
+  id            String   @id @db.Uuid          // client-generated for offline
+  tenantId      String   @db.Uuid
+  storeId       String   @db.Uuid
+  terminalId    String
+  invoiceNo     String
+  shiftId       String?  @db.Uuid
+  customerId    String?  @db.Uuid
+  buyerGstin    String?
+  subtotalPaise Int
+  taxPaise      Int
+  discountPaise Int      @default(0)
+  roundOffPaise Int      @default(0)
+  totalPaise    Int
+  billedAt      DateTime
+  syncedAt      DateTime @default(now())
+  source        String   @default("POS")       // POS | IMPORT
+  lines         SaleLine[]
+  @@unique([tenantId, storeId, invoiceNo])
+  @@index([tenantId, billedAt])
+}
+
+model SaleLine {
+  id          String  @id @default(uuid()) @db.Uuid
+  tenantId    String  @db.Uuid
+  saleId      String  @db.Uuid
+  tenantProductId String @db.Uuid
+  batchId     String? @db.Uuid
+  qty         Decimal @db.Decimal(12,3)
+  unitPaise   Int
+  gstPct      Decimal @db.Decimal(5,2)
+  cgstPaise   Int @default(0)
+  sgstPaise   Int @default(0)
+  igstPaise   Int @default(0)
+  lineTotalPaise Int
+  sale        Sale    @relation(fields: [saleId], references: [id])
+}
+
+model IntegrationConnection {
+  id            String @id @default(uuid()) @db.Uuid
+  tenantId      String @db.Uuid
+  name          String                       // "Marg ERP – Koramangala"
+  apiKeyHash    String
+  webhookSecret String
+  fieldMapping  Json   @default("{}")
+  isActive      Boolean @default(true)
+}
+
+model ImportedTransaction {
+  id            String       @id @default(uuid()) @db.Uuid
+  tenantId      String       @db.Uuid
+  connectionId  String       @db.Uuid
+  externalTxnId String
+  payloadHash   String
+  payload       Json
+  status        ImportStatus @default(RECEIVED)
+  attempts      Int          @default(0)
+  lastError     String?
+  saleId        String?      @db.Uuid
+  receivedAt    DateTime     @default(now())
+  @@unique([connectionId, externalTxnId])   // duplicate import guard
+}
+
+// ---------- consumer side (not tenant-scoped) ----------
+
+model Customer {
+  id        String   @id @default(uuid()) @db.Uuid
+  mobile    String   @unique
+  name      String?
+  locale    String   @default("en-IN")
+  createdAt DateTime @default(now())
+}
+
+model Household {
+  id      String @id @default(uuid()) @db.Uuid
+  name    String
+  ownerId String @db.Uuid
+}
+
+model HouseholdMember {
+  householdId String @db.Uuid
+  customerId  String @db.Uuid
+  role        String @default("MEMBER")   // OWNER | MEMBER
+  @@id([householdId, customerId])
+}
+
+model RetailerConsent {
+  id         String    @id @default(uuid()) @db.Uuid
+  customerId String    @db.Uuid
+  tenantId   String    @db.Uuid
+  grantedAt  DateTime
+  revokedAt  DateTime?
+  channel    String                       // APP | POS_OTP | QR
+  @@unique([customerId, tenantId])
+}
+
+model HouseholdItem {
+  id            String       @id @default(uuid()) @db.Uuid
+  householdId   String       @db.Uuid
+  productId     String?      @db.Uuid
+  customName    String?
+  tenantId      String?      @db.Uuid     // where bought, if linked
+  batchId       String?      @db.Uuid
+  saleLineId    String?      @db.Uuid
+  purchasedAt   DateTime
+  expiryDate    DateTime     @db.Date
+  expirySource  ExpirySource
+  qty           Decimal      @db.Decimal(12,3)
+  storageArea   String?                    // FRIDGE | PANTRY | FREEZER
+  status        ItemStatus   @default(ACTIVE)
+  statusAt      DateTime?
+  pricePaise    Int?
+  @@index([householdId, status, expiryDate])
+  @@index([batchId])                        // fan-out on batch correction
+}
+
+model ExpiryChange {
+  id        String   @id @default(uuid()) @db.Uuid
+  itemId    String   @db.Uuid
+  oldDate   DateTime @db.Date
+  newDate   DateTime @db.Date
+  source    ExpirySource
+  reason    String?
+  actorId   String?  @db.Uuid
+  at        DateTime @default(now())
+}
+
+model ReminderRule {
+  id           String @id @default(uuid()) @db.Uuid
+  version      Int
+  minShelfHrs  Int
+  maxShelfHrs  Int?
+  offsetsHrs   Int[]                         // e.g. {72, 24}
+  isActive     Boolean @default(true)
+}
+
+model Reminder {
+  id          String         @id @default(uuid()) @db.Uuid
+  itemId      String         @db.Uuid
+  dedupeKey   String         @unique         // itemId:ruleVersion:offset:expiry
+  dueAt       DateTime
+  status      ReminderStatus @default(PENDING)
+  @@index([status, dueAt])
+}
+
+model Notification {
+  id           String   @id @default(uuid()) @db.Uuid
+  reminderId   String?  @db.Uuid
+  customerId   String   @db.Uuid
+  channel      String                         // PUSH | EMAIL | IN_APP
+  providerMsgId String?
+  status       String                         // SENT | DELIVERED | FAILED | OPENED
+  error        String?
+  createdAt    DateTime @default(now())
+}
+
+model AuditLog {
+  id        BigInt   @id @default(autoincrement())
+  tenantId  String?  @db.Uuid
+  actorId   String?  @db.Uuid
+  action    String                            // batch.expiry.update
+  entity    String
+  entityId  String
+  before    Json?
+  after     Json?
+  ip        String?
+  at        DateTime @default(now())
+  @@index([tenantId, entity, entityId])
+}
+
+model Outbox {
+  id          BigInt   @id @default(autoincrement())
+  topic       String
+  payload     Json
+  createdAt   DateTime @default(now())
+  publishedAt DateTime?
+  @@index([publishedAt])
+}</pre>
+</details>
+<p>Not shown but planned for Phase 3–5: <code>PurchaseOrder</code>, <code>GoodsReceipt</code>, <code>GrnLine</code>, <code>StockTransfer</code>, <code>Shift</code>, <code>Payment</code>, <code>Return</code>/<code>CreditNote</code>, <code>InvoiceSeries</code> (per-terminal blocks), <code>DeviceToken</code>, <code>ReminderPreference</code>, <code>NotificationTemplate</code>.</p>
+</section>
+
+<!-- 11 -->
+<section id="api">
+<div class="num">11</div>
+<h2>API architecture</h2>
+<p>REST over HTTPS, JSON, versioned in the path (<code>/api/v1</code>). OpenAPI generated from NestJS decorators and published at <code>/docs</code>. Three audiences get separate route groups and separate auth.</p>
+<div class="wrap"><table><thead><tr><th>Group</th><th>Base path</th><th>Auth</th><th>Main resources</th></tr></thead><tbody>
+<tr><td>Portal &amp; POS</td><td><code>/api/v1</code></td><td>JWT (15 min) + refresh cookie; POS terminals add a device token</td><td>tenants, stores, users, products, catalogue, batches, stock, purchase-orders, goods-receipts, transfers, sales, returns, shifts, reports</td></tr>
+<tr><td>Customer app</td><td><code>/api/v1/me</code></td><td>Mobile OTP → JWT</td><td>household, items, scans, receipts, reminders, preferences, consents, devices</td></tr>
+<tr><td>Integration</td><td><code>/api/v1/integrations</code></td><td>API key + HMAC-SHA256 signature, timestamp window 5 min</td><td>transactions, products, batches, customers/lookup, webhooks, health</td></tr>
+<tr><td>Sync (offline POS)</td><td><code>/api/v1/sync</code></td><td>Terminal device token</td><td>snapshot, delta since cursor, push queued bills, invoice-number blocks</td></tr>
+</tbody></table></div>
+<h3>Conventions</h3>
+<ul>
+  <li>Errors follow RFC 9457 problem details with a stable <code>code</code> (e.g. <code>BATCH_EXPIRED</code>, <code>STOCK_INSUFFICIENT</code>).</li>
+  <li>Cursor pagination (<code>?cursor=…&amp;limit=50</code>) on every list.</li>
+  <li>All mutating integration calls require <code>Idempotency-Key</code>; the response is stored for 7 days and replayed on repeat.</li>
+  <li>Optimistic concurrency with <code>If-Match</code> on batch, price and stock edits.</li>
+  <li>Outbound webhooks (<code>import.completed</code>, <code>import.failed</code>, <code>batch.expiry_corrected</code>) are signed, retried 8 times over 24 hours, and visible in the monitor.</li>
+</ul>
+<h3>Example: import a bill from an external POS</h3>
+<pre class="code">POST /api/v1/integrations/transactions
+X-SE-Key: sk_live_7Fq…
+X-SE-Timestamp: 1796112000
+X-SE-Signature: sha256=4b1c…
+Idempotency-Key: KRM-2026-12-01-000482
+
+{
+  "externalTxnId": "KRM/25-26/000482",
+  "storeCode": "KRM",
+  "billedAt": "2026-12-01T18:42:10+05:30",
+  "customer": { "mobile": "+919845012345" },
+  "lines": [
+    { "gtin": "8901262150040", "name": "Amul Taaza Toned Milk 500 ml",
+      "qty": 2, "unitPrice": 28.00, "gstPct": 0,
+      "batch": "TZ2611B", "expiry": "2026-12-04" },
+    { "itemCode": "LOOSE-TOMATO", "qty": 0.750, "unitPrice": 40.00, "gstPct": 0 },
+    { "gs1": "(01)08901058000290(17)270331(10)L4421", "qty": 1, "unitPrice": 99.00 }
+  ],
+  "totals": { "net": 185.00, "tax": 0.00, "gross": 185.00 }
+}
+
+→ 202 Accepted
+{ "importId": "4f0d…", "status": "RECEIVED" }</pre>
+</section>
+
+<!-- 12 -->
+<section id="flows">
+<div class="num">12</div>
+<h2>Key flows</h2>
+<h3>POS import with idempotency</h3>
+<figure class="diagram">
+<pre class="mermaid">
+sequenceDiagram
+  participant P as External POS
+  participant A as Integration API
+  participant D as PostgreSQL
+  participant Q as BullMQ
+  participant W as Import worker
+  participant R as Reminder engine
+  P->>A: POST /transactions (Idempotency-Key)
+  A->>A: Verify HMAC + timestamp
+  A->>D: INSERT imported_transaction ON CONFLICT DO NOTHING
+  alt already exists
+    A-->>P: 200 original result (status DUPLICATE)
+  else new
+    A->>Q: enqueue import(jobId = importId)
+    A-->>P: 202 Accepted
+    Q->>W: process
+    W->>D: match products, batches, customer consent
+    W->>D: create sale + household items + outbox event (one tx)
+    W->>R: PurchaseImported
+    R->>D: upsert reminders by dedupeKey
+    W-->>P: webhook import.completed
+  end
+</pre>
+</figure>
+<h3>Reminder lifecycle</h3>
+<figure class="diagram">
+<pre class="mermaid">
+stateDiagram-v2
+  [*] --> PENDING: item added / expiry set
+  PENDING --> QUEUED: due within next hour
+  QUEUED --> SENT: provider accepted
+  QUEUED --> CANCELLED: item consumed, discarded, removed
+  PENDING --> CANCELLED: expiry corrected (new reminders created)
+  PENDING --> CANCELLED: item consumed, discarded, removed
+  QUEUED --> FAILED: provider error after retries
+  SENT --> [*]
+  CANCELLED --> [*]
+</pre>
+<figcaption>The sender re-reads the item's status just before sending. If it is no longer ACTIVE, the reminder is cancelled instead of sent.</figcaption>
+</figure>
+<h3>Where expiry dates come from</h3>
+<div class="rule"><b>Rule 1 in practice.</b> An EAN-13 such as <code>8901262150040</code> identifies Amul Taaza 500 ml, but says nothing about when that pack expires. The system looks for expiry in this order and records which one it used: retailer batch on the bill → GS1 AI 17 in a DataMatrix → OCR result the user confirmed → manual entry. If none is available, the item is saved with "expiry needed" and the customer is prompted; no default date is ever invented.</div>
+<h3>FEFO at the counter</h3>
+<p>When Amul Taaza is scanned at Koramangala, the POS lists its batches on the shop floor ordered by expiry: <code>TZ2611A</code> exp 2 Dec (4 left), <code>TZ2611B</code> exp 4 Dec (36 left). It picks TZ2611A. Expired batches are hidden from sale; a cashier overriding the suggested batch is logged.</p>
+</section>
+
+<!-- 13 -->
+<section id="hosting">
+<div class="num">13</div>
+<h2>Hosting architecture</h2>
+<p>The same Docker images run in every tier. Only configuration and the surrounding infrastructure change, so moving a tenant between tiers is a data export and import, not a rewrite.</p>
+<div class="tiers">
+  <div class="tier">
+    <span class="eyebrow">Tier 1</span>
+    <h3>Free / Pilot</h3>
+    <dl>
+      <dt>For</dt><dd>Demos, pilots, single small shops</dd>
+      <dt>Stack</dt><dd>Cloudflare Pages (web), Oracle Cloud Always Free ARM VM running API + worker + Redis in Docker, Neon or Supabase free Postgres, FCM</dd>
+      <dt>Limits</dt><dd>Neon free: 0.5 GB storage, compute scales to zero (cold start ~1 s). Supabase free: 500 MB DB, project pauses after 7 days idle. Oracle free VMs can be reclaimed if idle and capacity is not guaranteed in Mumbai/Hyderabad regions.</dd>
+      <dt>SLA</dt><dd>None. Best effort. Not for paying production stores.</dd>
+    </dl>
+  </div>
+  <div class="tier">
+    <span class="eyebrow">Tier 2</span>
+    <h3>Shared VPS</h3>
+    <dl>
+      <dt>For</dt><dd>Growing retailers, 1–20 stores each, many tenants per server</dd>
+      <dt>Stack</dt><dd>Indian-region Linux VPS (4 vCPU / 8 GB to start), Docker Compose: Caddy, API ×2, worker, Postgres 16, Redis, Uptime Kuma, Grafana + Prometheus + Loki</dd>
+      <dt>Data</dt><dd>Shared database with RLS; nightly pgBackRest to R2/S3, WAL every 15 min, monthly restore test</dd>
+      <dt>Target</dt><dd>99.5% monthly, business-hours support</dd>
+    </dl>
+  </div>
+  <div class="tier">
+    <span class="eyebrow">Tier 3</span>
+    <h3>Enterprise</h3>
+    <dl>
+      <dt>For</dt><dd>Chains with 20+ stores and high billing volume</dd>
+      <dt>Stack</dt><dd>AWS (ECS/EKS, RDS Multi-AZ, ElastiCache) or GCP (Cloud Run/GKE, Cloud SQL HA, Memorystore) in ap-south-1 / asia-south1; ALB, WAF</dd>
+      <dt>Data</dt><dd>Dedicated database per tenant, PITR, cross-region snapshot copy, DR runbook tested twice a year</dd>
+      <dt>Target</dt><dd>99.9% with SLA credits, 24×7 P1 support</dd>
+    </dl>
+  </div>
+</div>
+<figure class="diagram">
+<pre class="mermaid">
+flowchart LR
+  subgraph T2["Tier 2 · single VPS (Docker Compose)"]
+    C["Caddy (TLS)"] --> A1["api #1"]
+    C --> A2["api #2"]
+    A1 --> PG2[("Postgres 16")]
+    A2 --> PG2
+    A1 --> RD2[("Redis")]
+    WK2["worker"] --> RD2
+    WK2 --> PG2
+    MON["Prometheus · Grafana · Loki"]
+  end
+  CF["Cloudflare (DNS, CDN, Pages for web)"] --> C
+  PG2 -->|"pgBackRest + WAL"| R2[("Cloudflare R2")]
+  subgraph T3["Tier 3 · AWS or GCP"]
+    LB["Load balancer + WAF"] --> SVC["api service (autoscale)"]
+    SVC --> DB3[("Managed Postgres HA")]
+    W3["worker service"] --> RC3[("Managed Redis")]
+    SVC --> RC3
+    DB3 -->|"snapshots"| DR[("DR region")]
+  end
+  CF --> LB
+</pre>
+<figcaption>Tier 1 uses the Tier 2 layout on a free VM with an external free Postgres.</figcaption>
+</figure>
+<h3>Tier migration without data loss</h3>
+<ol>
+  <li>Freeze writes for the tenant (POS terminals keep billing offline).</li>
+  <li>Export tenant rows with <code>pg_dump</code> filtered by tenant, plus objects in storage under the tenant prefix.</li>
+  <li>Import into the target, verify row counts and per-table checksums.</li>
+  <li>Update the tenant routing record; terminals and integrations pick up the new base URL from the sync endpoint.</li>
+  <li>Unfreeze; queued offline bills sync to the new environment. Source data kept read-only for 30 days.</li>
+</ol>
+</section>
+
+<!-- 14 -->
+<section id="commercial">
+<div class="num">14</div>
+<h2>Commercial deployment model</h2>
+<p>Indicative pricing to test with pilot customers. Final prices are a business decision for you.</p>
+<div class="wrap"><table><thead><tr><th>Plan</th><th>Offering</th><th>Hosting</th><th>Indicative price (excl. GST)</th><th>Includes</th></tr></thead><tbody class="num-t">
+<tr><td>Pilot</td><td>A or B</td><td>Tier 1</td><td>Free for 90 days</td><td>1 store, 2 terminals, 500 linked customers</td></tr>
+<tr><td>Connect</td><td>A · Integration</td><td>Tier 2</td><td>₹999 / store / month</td><td>Unlimited imports, analytics, customer app reminders</td></tr>
+<tr><td>Retail</td><td>B · POS + SmartExpiry</td><td>Tier 2</td><td>₹1,499 / store / month + ₹299 per extra terminal</td><td>Full POS, inventory, reports, reminders</td></tr>
+<tr><td>Enterprise</td><td>A, B or both</td><td>Tier 3</td><td>Annual contract</td><td>Dedicated environment, SLA, SSO, custom integrations</td></tr>
+<tr><td>Consumer app</td><td>–</td><td>Shared</td><td>Free</td><td>Scan, OCR, reminders, family sharing</td></tr>
+</tbody></table></div>
+<p>The consumer app is free because every linked customer makes the retailer subscription more valuable. A later premium consumer tier (recipes, unlimited household members) is possible.</p>
+</section>
+
+<!-- 15 -->
+<section id="roadmap">
+<div class="num">15</div>
+<h2>Development roadmap</h2>
+<p>Each phase ends with a working demo and stops for your approval.</p>
+<div class="phases">
+  <div class="phase now"><b>Phase 1 · Business analysis &amp; system design</b><span>This document. Awaiting approval.</span></div>
+  <div class="phase"><b>Phase 2 · UI/UX &amp; application foundation</b><span>Monorepo setup, brand system, login/registration, navigation, Super Admin, Retailer Admin and POS dashboards with sample data, customer app wireframes, browser preview.</span></div>
+  <div class="phase"><b>Phase 3 · Authentication &amp; multi-tenancy</b><span>NestJS + Prisma + Postgres in Docker, JWT/OTP auth, RBAC guards, RLS policies, retailer and store onboarding, user management, subscription records, tenant-isolation test suite.</span></div>
+  <div class="phase"><b>Phase 4 · Product &amp; batch</b><span>Product master with dedupe, tenant catalogue, GST rate table, batches, stock ledger, FEFO service, GS1 parser package.</span></div>
+  <div class="phase"><b>Phase 5 · Inventory &amp; purchasing</b><span>Suppliers, POs, goods receipt, adjustments, transfers, wastage, alerts.</span></div>
+  <div class="phase"><b>Phase 6 · Retail POS</b><span>Billing screen, GST invoice, payments, returns, shifts, offline PWA and sync.</span></div>
+  <div class="phase"><b>Phase 7 · Integration engine</b><span>Integration API, HMAC, idempotency, item mapping, retry and DLQ, monitor, SDK docs and a sample connector.</span></div>
+  <div class="phase"><b>Phase 8 · Customer mobile app</b><span>Expo app: OTP, scanning, OCR, household inventory, family sharing, consent.</span></div>
+  <div class="phase"><b>Phase 9 · Reminder engine &amp; notifications</b><span>Rules, scheduler, FCM, email, in-app, history, digest.</span></div>
+  <div class="phase"><b>Phase 10 · Reports &amp; admin</b><span>Retailer, customer and platform reports; templates; audit log viewer.</span></div>
+  <div class="phase"><b>Phase 11 · Hardening &amp; deployment</b><span>Playwright E2E, load tests, security review, CI/CD to Tier 1 and Tier 2, backup and restore drills, runbooks.</span></div>
+</div>
+</section>
+
+<!-- 16 -->
+<section id="decisions">
+<div class="num">16</div>
+<h2>Decisions for approval</h2>
+<p>These are the choices in this design that would be expensive to change later. Each has a recommendation already applied above.</p>
+<div class="wrap"><table><thead><tr><th>#</th><th>Decision</th><th>Recommendation</th></tr></thead><tbody>
+<tr><td class="num-t">1</td><td>Offline POS platform</td><td>Browser PWA first (works on any Windows billing PC); wrap in Electron later only if printer or cash-drawer control needs it.</td></tr>
+<tr><td class="num-t">2</td><td>Tenant isolation</td><td>Shared database with RLS for Tiers 1–2; dedicated database per tenant for Tier 3.</td></tr>
+<tr><td class="num-t">3</td><td>Global vs tenant product master</td><td>Global master keyed by GTIN, with tenant overlays for price and aliases.</td></tr>
+<tr><td class="num-t">4</td><td>Customer identity</td><td>Platform-level customer by mobile number, linked to retailers only through explicit consent.</td></tr>
+<tr><td class="num-t">5</td><td>Money representation</td><td>Integer paise everywhere; GST rounding per line, configurable.</td></tr>
+<tr><td class="num-t">6</td><td>OCR engine</td><td>On-device ML Kit text recognition for pack dates; server-side OCR (Tesseract or a paid API, chosen in Phase 8) only for full receipts.</td></tr>
+<tr><td class="num-t">7</td><td>SMS OTP provider</td><td>Behind an adapter; MSG91 or similar DLT-registered Indian provider. Needs your DLT registration before launch.</td></tr>
+</tbody></table></div>
+<div class="rule red"><b>Before commercial launch:</b> a chartered accountant must validate GST rates, invoice format and credit-note handling; a lawyer should review consent text and the privacy notice under the DPDP Act; SMS templates need DLT registration.</div>
+<div class="approve">
+  <h3>To proceed</h3>
+  <p style="margin:0">Reply with approval, or with changes to any section or decision above. Phase 2 starts only after your go-ahead.</p>
+</div>
+</section>
+</main>
+</div>

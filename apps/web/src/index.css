@@ -1,0 +1,57 @@
+@import "tailwindcss";
+
+/* SmartExpiry brand tokens. Green = fresh/brand, amber = expiring soon, red = expired. */
+@theme {
+  --font-display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+  --font-sans: "Instrument Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+
+  --color-brand-50: #eef7f2;
+  --color-brand-100: #d6ede1;
+  --color-brand-200: #acdac3;
+  --color-brand-300: #78c09f;
+  --color-brand-400: #43a07a;
+  --color-brand-500: #23845f;
+  --color-brand-600: #0f6b4f;
+  --color-brand-700: #0c5640;
+  --color-brand-800: #0a4433;
+  --color-brand-900: #08352a;
+
+  --color-ink-50: #f6f8f6;
+  --color-ink-100: #eef2ef;
+  --color-ink-200: #d6ded9;
+  --color-ink-300: #b5c1ba;
+  --color-ink-400: #869389;
+  --color-ink-500: #56625b;
+  --color-ink-700: #2b3730;
+  --color-ink-900: #17211c;
+
+  --color-fresh: #1b7f52;
+  --color-soon: #b25e09;
+  --color-soon-bg: #fbeedd;
+  --color-expired: #b3261e;
+  --color-expired-bg: #fbe5e3;
+}
+
+@layer base {
+  html { -webkit-font-smoothing: antialiased; }
+  body { @apply bg-ink-50 text-ink-900 font-sans; }
+  h1, h2, h3 { @apply font-display tracking-tight; text-wrap: balance; }
+  :focus-visible { @apply outline-2 outline-offset-2 outline-brand-500; }
+}
+
+/* Component classes as v4 custom utilities, so they can compose and take variants. */
+@utility card { @apply bg-white border border-ink-200 rounded-xl; }
+@utility btn { @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 h-10 text-sm font-semibold transition-colors disabled:opacity-50 disabled:pointer-events-none cursor-pointer; }
+@utility btn-primary { @apply btn bg-brand-600 text-white hover:bg-brand-700; }
+@utility btn-ghost { @apply btn text-ink-700 hover:bg-ink-100; }
+@utility btn-outline { @apply btn border border-ink-200 bg-white text-ink-900 hover:bg-ink-50; }
+@utility input { @apply w-full h-10 rounded-lg border border-ink-200 bg-white px-3 text-sm placeholder:text-ink-400 focus:border-brand-500 focus:ring-2 focus:ring-brand-100 outline-none; }
+@utility label { @apply block text-sm font-medium text-ink-700 mb-1.5; }
+@utility eyebrow { @apply text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-500; }
+@utility tabular { font-variant-numeric: tabular-nums; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+@utility no-scrollbar { scrollbar-width: none; &::-webkit-scrollbar { display: none; } }

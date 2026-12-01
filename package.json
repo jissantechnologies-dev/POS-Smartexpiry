@@ -1,0 +1,13 @@
+{
+  "name": "smartexpiry",
+  "private": true,
+  "version": "0.2.0",
+  "description": "SmartExpiry - Smart Retail POS & Grocery Expiry Management",
+  "scripts": {
+    "dev": "pnpm --filter @smartexpiry/web dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test"
+  },
+  "packageManager": "pnpm@12.16.1"
+}
