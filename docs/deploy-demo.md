@@ -35,8 +35,8 @@ URL. Used for SMS codes, login lockout and rate limits.
 1. The code must be on GitHub (Render deploys from a repository).
 2. Render → **New → Blueprint** → choose the repo. It reads `render.yaml`.
 3. When asked, fill in `APP_DATABASE_URL` (from step 1) and `REDIS_URL` (from step 2). `JWT_SECRET` is generated.
-4. Plan: `starter` is set in `render.yaml`. The free plan works, but it sleeps after 15 minutes idle
-   and the first request then takes about a minute.
+4. Plan: `free` (no card needed). It sleeps after 15 minutes idle and the first request then takes about a
+   minute, so open the health URL a couple of minutes before a client demo. Change to `starter` for always-on.
 5. Check `https://<service>.onrender.com/api/v1/health` returns `"status":"ok"`.
 
 If Render gives the service a different URL than `smartexpiry-api.onrender.com`, update the destination in

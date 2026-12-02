@@ -5,7 +5,7 @@ services:
     name: smartexpiry-api
     runtime: node
     region: singapore
-    plan: starter            # free plan sleeps after 15 min idle; the first request then takes ~1 min
+    plan: free               # sleeps after 15 min idle; the first request then takes ~1 min. Use starter for always-on.
     branch: main
     buildCommand: >-
       corepack enable &&
