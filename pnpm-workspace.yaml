@@ -3,3 +3,8 @@ packages:
   - "packages/*"
 allowBuilds:
   esbuild: true
+  prisma: true
+  "@prisma/engines": true
+  "@swc/core": true
+  "@nestjs/core": false
+  "@scarf/scarf": false

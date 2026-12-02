@@ -1,0 +1,414 @@
+// SmartExpiry database schema.
+// Phase 3: tenancy, identity, sessions, customers and audit.
+// Phase 4: product master, GST rates, tenant catalogue, batches, stock ledger, outbox.
+// Purchasing, sales and reminder tables arrive in Phases 5-9 (see docs/phase-1).
+//
+// Conventions
+// - Every tenant-scoped table has tenant_id as the first column of its indexes and is
+//   protected by a PostgreSQL row-level security policy (migrations/*_rls).
+// - Money is integer paise. Tables and columns are snake_case in the database.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Offering {
+  INTEGRATION
+  POS
+  BOTH
+}
+
+enum HostingTier {
+  PILOT
+  SHARED
+  ENTERPRISE
+}
+
+enum TenantStatus {
+  PENDING
+  TRIAL
+  ACTIVE
+  PAST_DUE
+  SUSPENDED
+  REJECTED
+}
+
+enum RoleCode {
+  SUPER_ADMIN
+  RETAILER_ADMIN
+  STORE_MANAGER
+  CASHIER
+  INVENTORY_MANAGER
+  SUPPLIER
+}
+
+enum SubjectType {
+  STAFF
+  CUSTOMER
+}
+
+enum MovementType {
+  RECEIPT
+  SALE
+  RETURN
+  TRANSFER_OUT
+  TRANSFER_IN
+  ADJUSTMENT
+  WASTAGE
+}
+
+enum UnitOfMeasure {
+  PCS
+  KG
+  L
+}
+
+// ---------------------------------------------------------------- tenancy
+
+model Tenant {
+  id           String       @id @default(uuid(7)) @db.Uuid
+  legalName    String       @map("legal_name")
+  gstin        String?      @unique @db.VarChar(15)
+  pan          String?      @db.VarChar(10)
+  offering     Offering
+  hostingTier  HostingTier  @default(PILOT) @map("hosting_tier")
+  status       TenantStatus @default(PENDING)
+  contactName  String       @map("contact_name")
+  contactEmail String       @map("contact_email")
+  contactPhone String       @map("contact_phone")
+  city         String?
+  /// Invoice format, rounding, reminder defaults, FEFO strictness, offline window (FR-TEN-04).
+  settings     Json         @default("{}")
+  statusReason String?      @map("status_reason")
+  approvedAt   DateTime?    @map("approved_at")
+  approvedBy   String?      @map("approved_by") @db.Uuid
+  createdAt    DateTime     @default(now()) @map("created_at")
+  updatedAt    DateTime     @updatedAt @map("updated_at")
+
+  stores       Store[]
+  subscription Subscription?
+  roles        UserRole[]
+
+  @@index([status, createdAt])
+  @@map("tenants")
+}
+
+model Subscription {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  tenantId        String    @unique @map("tenant_id") @db.Uuid
+  /// PILOT | CONNECT | RETAIL | ENTERPRISE
+  plan            String
+  storeLimit      Int       @map("store_limit")
+  userLimit       Int       @map("user_limit")
+  terminalLimit   Int       @default(2) @map("terminal_limit")
+  /// Price per store per month in paise, excluding GST.
+  pricePaise      Int       @default(0) @map("price_paise")
+  trialEndsAt     DateTime? @map("trial_ends_at")
+  currentPeriodEnd DateTime? @map("current_period_end")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@map("subscriptions")
+}
+
+model Store {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  /// Short code used in invoice numbers, e.g. KRM.
+  code      String   @db.VarChar(6)
+  name      String
+  address   String?
+  city      String
+  pincode   String?  @db.Char(6)
+  /// GST state code, e.g. "29" Karnataka. Drives CGST+SGST vs IGST.
+  stateCode String   @map("state_code") @db.Char(2)
+  gstin     String?  @db.VarChar(15)
+  timezone  String   @default("Asia/Kolkata")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  locations Location[]
+  roles     UserRole[]
+
+  @@unique([tenantId, code])
+  @@unique([tenantId, id])
+  @@map("stores")
+}
+
+model Location {
+  id       String @id @default(uuid(7)) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  storeId  String @map("store_id") @db.Uuid
+  name     String
+  /// SHOP_FLOOR | BACK_STORE | WAREHOUSE
+  kind     String @default("SHOP_FLOOR")
+
+  store Store        @relation(fields: [tenantId, storeId], references: [tenantId, id], onDelete: Cascade)
+  stock StockLevel[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, storeId])
+  @@map("locations")
+}
+
+// ---------------------------------------------------------------- identity
+
+/// Staff and supplier logins. Global identities: one person can hold roles in several tenants.
+model User {
+  id               String    @id @default(uuid(7)) @db.Uuid
+  name             String
+  email            String?   @unique
+  mobile           String?   @unique @db.VarChar(13)
+  passwordHash     String?   @map("password_hash")
+  posPinHash       String?   @map("pos_pin_hash")
+  isActive         Boolean   @default(true) @map("is_active")
+  mobileVerifiedAt DateTime? @map("mobile_verified_at")
+  emailVerifiedAt  DateTime? @map("email_verified_at")
+  lastLoginAt      DateTime? @map("last_login_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  roles UserRole[]
+
+  @@map("users")
+}
+
+/// A role granted at a scope: platform (tenant null), whole tenant (store null) or one store.
+model UserRole {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  tenantId  String?  @map("tenant_id") @db.Uuid
+  storeId   String?  @map("store_id") @db.Uuid
+  role      RoleCode
+  createdAt DateTime @default(now()) @map("created_at")
+  createdBy String?  @map("created_by") @db.Uuid
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  store  Store?  @relation(fields: [tenantId, storeId], references: [tenantId, id], onDelete: Cascade)
+
+  // Uniqueness with NULLS NOT DISTINCT is added in the RLS migration.
+  @@index([tenantId, storeId])
+  @@index([userId])
+  @@map("user_roles")
+}
+
+/// Rotating refresh tokens. Only a SHA-256 hash is stored. Reuse of a rotated token
+/// revokes its whole family (stolen-token detection).
+model RefreshToken {
+  id          String      @id @default(uuid(7)) @db.Uuid
+  subjectType SubjectType @map("subject_type")
+  subjectId   String      @map("subject_id") @db.Uuid
+  familyId    String      @map("family_id") @db.Uuid
+  tokenHash   String      @unique @map("token_hash")
+  /// Active tenant carried into the next access token.
+  tenantId    String?     @map("tenant_id") @db.Uuid
+  expiresAt   DateTime    @map("expires_at")
+  rotatedAt   DateTime?   @map("rotated_at")
+  revokedAt   DateTime?   @map("revoked_at")
+  userAgent   String?     @map("user_agent")
+  ip          String?
+  createdAt   DateTime    @default(now()) @map("created_at")
+
+  @@index([subjectType, subjectId])
+  @@index([familyId])
+  @@map("refresh_tokens")
+}
+
+// ---------------------------------------------------------------- consumer side
+
+/// Platform-level identity, not a tenant user (Phase 1, section 3).
+model Customer {
+  id               String   @id @default(uuid(7)) @db.Uuid
+  mobile           String   @unique @db.VarChar(13)
+  name             String?
+  locale           String   @default("en-IN")
+  mobileVerifiedAt DateTime @map("mobile_verified_at")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  @@map("customers")
+}
+
+// ---------------------------------------------------------------- audit
+
+/// Append-only. The runtime role has INSERT and SELECT only.
+model AuditLog {
+  id       BigInt   @id @default(autoincrement())
+  tenantId String?  @map("tenant_id") @db.Uuid
+  actorId  String?  @map("actor_id") @db.Uuid
+  /// e.g. tenant.approve, user.role.grant, store.create
+  action   String
+  entity   String
+  entityId String   @map("entity_id")
+  before   Json?
+  after    Json?
+  ip       String?
+  at       DateTime @default(now())
+
+  @@index([tenantId, at])
+  @@index([tenantId, entity, entityId])
+  @@map("audit_logs")
+}
+
+// ---------------------------------------------------------------- catalogue (Phase 4)
+
+/// Global product master, shared by every tenant (FR-PRD-01). Not tenant-scoped.
+/// Tenants may propose unverified products; only the platform edits or verifies them.
+model Product {
+  id                   String        @id @default(uuid(7)) @db.Uuid
+  /// GTIN normalised to 14 digits. Null for products with no barcode.
+  gtin                 String?       @unique @db.Char(14)
+  name                 String
+  brand                String?
+  category             String?
+  hsnCode              String?       @map("hsn_code") @db.VarChar(8)
+  uom                  UnitOfMeasure @default(PCS)
+  /// As printed on the pack, e.g. "500 ml".
+  netQuantity          String?       @map("net_quantity")
+  imageKey             String?       @map("image_key")
+  /// FR-PRD-05: picks reminder rules and sanity-checks typed expiry dates.
+  typicalShelfLifeDays Int?          @map("typical_shelf_life_days")
+  isVerified           Boolean       @default(false) @map("is_verified")
+  /// Brand + name + quantity, normalised; trigram-indexed for duplicate detection (FR-PRD-03).
+  matchKey             String        @map("match_key")
+  createdByTenantId    String?       @map("created_by_tenant_id") @db.Uuid
+  createdAt            DateTime      @default(now()) @map("created_at")
+  updatedAt            DateTime      @updatedAt @map("updated_at")
+
+  listings TenantProduct[]
+
+  @@index([brand, name])
+  @@map("products")
+}
+
+/// GST rate per HSN with effective dates, never hard-coded (Phase 1 constraints).
+model TaxRate {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  /// 4, 6 or 8 digits. The longest matching prefix wins.
+  hsnCode       String    @map("hsn_code") @db.VarChar(8)
+  description   String
+  ratePct       Decimal   @map("rate_pct") @db.Decimal(5, 2)
+  cessPct       Decimal   @default(0) @map("cess_pct") @db.Decimal(5, 2)
+  effectiveFrom DateTime  @map("effective_from") @db.Date
+  effectiveTo   DateTime? @map("effective_to") @db.Date
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  @@unique([hsnCode, effectiveFrom])
+  @@map("tax_rates")
+}
+
+/// A product as one tenant sells it: price, SKU, aliases (FR-PRD-02).
+model TenantProduct {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  productId      String   @map("product_id") @db.Uuid
+  sku            String?
+  /// Scale PLU for loose items (FR-PRD-04).
+  plu            String?  @db.VarChar(6)
+  /// Item codes used by the retailer's other POS systems.
+  aliases        String[] @default([])
+  mrpPaise       Int?     @map("mrp_paise")
+  sellPaise      Int      @map("sell_paise")
+  costPaise      Int?     @map("cost_paise")
+  gstOverridePct Decimal? @map("gst_override_pct") @db.Decimal(5, 2)
+  reorderLevel   Decimal? @map("reorder_level") @db.Decimal(12, 3)
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  product Product @relation(fields: [productId], references: [id])
+  batches Batch[]
+
+  @@unique([tenantId, productId])
+  @@unique([tenantId, sku])
+  @@unique([tenantId, plu])
+  @@unique([tenantId, id])
+  @@map("tenant_products")
+}
+
+/// One lot of a product with its own dates (FR-BAT-01, FR-BAT-02).
+model Batch {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  tenantProductId String    @map("tenant_product_id") @db.Uuid
+  batchNo         String    @map("batch_no")
+  mfgDate         DateTime? @map("mfg_date") @db.Date
+  expiryDate      DateTime? @map("expiry_date") @db.Date
+  bestBeforeDate  DateTime? @map("best_before_date") @db.Date
+  receivedQty     Decimal   @map("received_qty") @db.Decimal(12, 3)
+  costPaise       Int?      @map("cost_paise")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  createdBy       String?   @map("created_by") @db.Uuid
+
+  tenantProduct TenantProduct @relation(fields: [tenantId, tenantProductId], references: [tenantId, id])
+  stock         StockLevel[]
+
+  // Unique (tenant, product, batch no, expiry) with NULLS NOT DISTINCT is added in SQL.
+  @@unique([tenantId, id])
+  @@index([tenantId, expiryDate])
+  @@index([tenantId, tenantProductId])
+  @@map("batches")
+}
+
+/// Current quantity of a batch at a location. Changes only together with a StockMovement.
+model StockLevel {
+  tenantId   String   @map("tenant_id") @db.Uuid
+  batchId    String   @map("batch_id") @db.Uuid
+  locationId String   @map("location_id") @db.Uuid
+  qty        Decimal  @db.Decimal(12, 3)
+  version    Int      @default(0)
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  batch    Batch    @relation(fields: [tenantId, batchId], references: [tenantId, id])
+  location Location @relation(fields: [tenantId, locationId], references: [tenantId, id])
+
+  @@id([batchId, locationId])
+  @@index([tenantId, locationId])
+  @@map("stock_levels")
+}
+
+/// Append-only stock ledger (FR-BAT-03). The runtime role can INSERT and SELECT only.
+model StockMovement {
+  id         BigInt       @id @default(autoincrement())
+  tenantId   String       @map("tenant_id") @db.Uuid
+  batchId    String       @map("batch_id") @db.Uuid
+  locationId String       @map("location_id") @db.Uuid
+  type       MovementType
+  /// Signed: positive into the location, negative out of it.
+  qty        Decimal      @db.Decimal(12, 3)
+  /// What caused it: OPENING, GRN, SALE, ADJ, TRANSFER...
+  refType    String       @map("ref_type")
+  refId      String       @map("ref_id")
+  reason     String?
+  actorId    String?      @map("actor_id") @db.Uuid
+  at         DateTime     @default(now())
+
+  @@index([tenantId, batchId, at])
+  @@index([tenantId, locationId, at])
+  @@map("stock_movements")
+}
+
+/// Transactional outbox: domain events written in the same transaction as the change,
+/// relayed to BullMQ by the worker (Phase 9).
+model Outbox {
+  id          BigInt    @id @default(autoincrement())
+  tenantId    String?   @map("tenant_id") @db.Uuid
+  topic       String
+  payload     Json
+  createdAt   DateTime  @default(now()) @map("created_at")
+  publishedAt DateTime? @map("published_at")
+
+  @@index([publishedAt])
+  @@map("outbox")
+}

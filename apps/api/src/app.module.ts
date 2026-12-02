@@ -1,0 +1,69 @@
+import { Controller, Get, Module, type MiddlewareConsumer, type NestModule } from "@nestjs/common";
+import { APP_FILTER, APP_GUARD } from "@nestjs/core";
+import { ApiTags } from "@nestjs/swagger";
+import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
+import type { NextFunction, Request, Response } from "express";
+import { CONFIG, loadConfig, type AppConfig } from "./config.js";
+import { requestContext } from "./common/context.js";
+import { ProblemFilter } from "./common/problem.js";
+import { AuditService, PasswordService, RedisService } from "./common/infra.js";
+import { DbService } from "./db/db.service.js";
+import { Public } from "./auth/decorators.js";
+import { AuthGuard } from "./auth/auth.guard.js";
+import { AuthController } from "./auth/auth.controller.js";
+import { AuthService } from "./auth/auth.service.js";
+import { ConsoleSms, OtpService } from "./auth/otp.service.js";
+import { PrincipalService } from "./auth/principal.service.js";
+import { TokensService } from "./auth/tokens.service.js";
+import { RegistrationController, RegistrationService } from "./registration/registration.js";
+import { PlatformController, PlatformService } from "./platform/platform.js";
+import { TenantController, TenantService } from "./tenant/tenant.js";
+import { CustomerController } from "./customer/customer.js";
+import { ProductsController, ProductsService } from "./catalogue/products.js";
+import { CatalogueController, CatalogueService } from "./catalogue/catalogue.js";
+import { StockLedger } from "./catalogue/common.js";
+
+@ApiTags("health")
+@Controller("health")
+class HealthController {
+  constructor(private readonly db: DbService, private readonly redis: RedisService) {}
+
+  @Public() @Get()
+  async health() {
+    const [db, redis] = await Promise.all([
+      this.db.prisma.$queryRaw`SELECT 1`.then(() => "ok").catch(() => "down"),
+      this.redis.client.ping().then(() => "ok").catch(() => "down"),
+    ]);
+    return { status: db === "ok" && redis === "ok" ? "ok" : "degraded", db, redis, version: "0.4.0" };
+  }
+}
+
+export function contextMiddleware(req: Request, _res: Response, next: NextFunction) {
+  requestContext.run({ ip: req.ip ?? null, userAgent: req.headers["user-agent"] ?? null }, () => next());
+}
+
+@Module({})
+export class AppModule implements NestModule {
+  static forRoot(config: AppConfig = loadConfig()) {
+    return {
+      module: AppModule,
+      imports: [ThrottlerModule.forRoot({ throttlers: [{ name: "default", ttl: 60_000, limit: 120 }], skipIf: () => !config.rateLimit })],
+      controllers: [HealthController, AuthController, RegistrationController, PlatformController, TenantController, CustomerController, ProductsController, CatalogueController],
+      providers: [
+        { provide: CONFIG, useValue: config },
+        DbService, RedisService, PasswordService, AuditService,
+        TokensService, PrincipalService, ConsoleSms, OtpService, AuthService,
+        RegistrationService, PlatformService, TenantService,
+        ProductsService, CatalogueService, StockLedger,
+        // Order matters: rate limit first, then authentication and authorisation.
+        { provide: APP_GUARD, useClass: ThrottlerGuard },
+        { provide: APP_GUARD, useClass: AuthGuard },
+        { provide: APP_FILTER, useClass: ProblemFilter },
+      ],
+    };
+  }
+
+  configure(consumer: MiddlewareConsumer) {
+    consumer.apply(contextMiddleware).forRoutes("*");
+  }
+}

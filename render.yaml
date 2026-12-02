@@ -1,0 +1,43 @@
+# Render Blueprint for the client demo API (docs/deploy-demo.md).
+# Web app: Vercel (static). Database: Neon. Redis: Upstash. All in Singapore.
+services:
+  - type: web
+    name: smartexpiry-api
+    runtime: node
+    region: singapore
+    plan: starter            # free plan sleeps after 15 min idle; the first request then takes ~1 min
+    branch: main
+    buildCommand: >-
+      corepack enable &&
+      NODE_ENV=development pnpm install --frozen-lockfile &&
+      pnpm --filter "@smartexpiry/api..." build
+    startCommand: node --enable-source-maps apps/api/dist/main.js
+    healthCheckPath: /api/v1/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_ENV
+        value: production
+      - key: DEMO_MODE
+        value: "true"        # shows SMS codes on screen until a real SMS provider (Phase 9)
+      - key: OTP_DEV_ECHO
+        value: "true"
+      - key: SMS_PROVIDER
+        value: console
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: TRUST_PROXY_HOPS
+        value: "2"           # Vercel rewrite + Render's proxy
+      - key: ACCESS_TOKEN_TTL_SEC
+        value: "900"
+      - key: REFRESH_TOKEN_TTL_DAYS
+        value: "30"
+      - key: WEB_ORIGIN
+        value: https://smartexpiry-demo.vercel.app
+      - key: JWT_SECRET
+        generateValue: true
+      - key: APP_DATABASE_URL  # Neon POOLED connection string, user smartexpiry_app
+        sync: false
+      - key: REDIS_URL         # Upstash rediss:// URL
+        sync: false

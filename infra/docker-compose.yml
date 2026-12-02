@@ -1,0 +1,27 @@
+# Local development services. Same images run in every hosting tier (Phase 1, section 13).
+name: smartexpiry
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: smartexpiry
+      POSTGRES_USER: smartexpiry          # owner: runs migrations and seed
+      POSTGRES_PASSWORD: smartexpiry
+      APP_DB_PASSWORD: smartexpiry_app    # read by init script for the runtime role
+    ports: ["5434:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U smartexpiry -d smartexpiry"]
+      interval: 3s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    ports: ["6380:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+volumes:
+  pgdata:

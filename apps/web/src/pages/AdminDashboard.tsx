@@ -1,9 +1,10 @@
 import { useState } from "react";
+import { Link } from "react-router";
 import { Check, Plus, Search } from "lucide-react";
 import { formatINRShort, formatINRWhole } from "@smartexpiry/shared";
 import { ColumnChart } from "@/components/Charts";
 import { Badge, Delta, Kpi, PageHeader, Panel, Skeleton, fmtDate } from "@/components/ui";
-import { usePlatformDashboard } from "@/lib/queries";
+import { usePlatformDashboard, usePlatformOverview } from "@/lib/queries";
 import type { TenantRow } from "@/mocks/data";
 
 const STATUS_TONE: Record<TenantRow["status"], "good" | "warn" | "bad" | "info" | "neutral"> = {
@@ -14,12 +15,20 @@ export default function AdminDashboard() {
   const { data, isLoading } = usePlatformDashboard();
   const [q, setQ] = useState("");
   const [approved, setApproved] = useState<string[]>([]);
+  const live = usePlatformOverview();
+  const pending = live.data?.tenantsByStatus.PENDING ?? 0;
 
   return (
     <>
       <PageHeader eyebrow="SmartExpiry platform" title="Platform overview">
-        <button className="btn-primary"><Plus size={16} /> Add retailer</button>
+        <Link to="/admin/retailers" className="btn-primary">Manage retailers</Link>
       </PageHeader>
+      {pending > 0 && (
+        <Link to="/admin/retailers" className="mb-6 flex items-center justify-between gap-4 rounded-xl border border-soon/30 bg-soon-bg px-4 py-3 text-sm text-soon hover:border-soon">
+          <span><b>{pending} retailer{pending === 1 ? "" : "s"}</b> waiting for approval</span><span className="font-semibold">Review →</span>
+        </Link>
+      )}
+      <p className="mb-4 text-xs text-ink-500">Charts and tables below are sample data until the reports phase. Retailers, subscriptions and the count above are live.</p>
 
       {isLoading || !data ? (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-28" />)}</div>

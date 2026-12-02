@@ -1,11 +1,10 @@
 {
   "name": "@smartexpiry/shared",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "main": "src/index.ts",
-  "types": "src/index.ts",
   "scripts": {
+    "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js"
   },
@@ -17,10 +16,33 @@
   },
   "jest": {
     "testEnvironment": "node",
-    "extensionsToTreatAsEsm": [".ts"],
-    "moduleNameMapper": { "^(\\.{1,2}/.*)\\.js$": "$1" },
+    "extensionsToTreatAsEsm": [
+      ".ts"
+    ],
+    "moduleNameMapper": {
+      "^(\\.{1,2}/.*)\\.js$": "$1"
+    },
     "transform": {
-      "^.+\\.ts$": ["ts-jest", { "useESM": true, "tsconfig": { "verbatimModuleSyntax": false, "isolatedModules": true, "types": ["jest"] } }]
+      "^.+\\.ts$": [
+        "ts-jest",
+        {
+          "useESM": true,
+          "tsconfig": {
+            "verbatimModuleSyntax": false,
+            "isolatedModules": true,
+            "types": [
+              "jest"
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
     }
   }
 }

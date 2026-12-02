@@ -3,11 +3,12 @@ import { NavLink, Outlet, useNavigate, Link } from "react-router";
 import {
   Bell, BarChart3, Boxes, Building2, CalendarClock, ChevronDown, ClipboardList, CreditCard, FileText,
   LayoutDashboard, LogOut, Menu, PackageSearch, Plug, Receipt, ScrollText, Settings, ShoppingCart,
-  Store, Truck, Users, X, type LucideIcon,
+  Percent, Repeat, Store, Truck, Users, X, type LucideIcon,
 } from "lucide-react";
 import { Logo } from "./ui";
 import { useAuth } from "@/auth/AuthContext";
-import { ROLE_LABEL, STORES, type Role } from "@/mocks/data";
+import type { Role } from "@/mocks/data";
+import { useStores } from "@/lib/queries";
 
 export interface NavItem { to: string; label: string; icon: LucideIcon; end?: boolean; roles?: Role[] }
 export interface NavGroup { title?: string; items: NavItem[] }
@@ -18,6 +19,7 @@ export const ADMIN_NAV: NavGroup[] = [
     { to: "/admin/retailers", label: "Retailers", icon: Building2 },
     { to: "/admin/subscriptions", label: "Subscriptions", icon: CreditCard },
     { to: "/admin/products", label: "Product master", icon: PackageSearch },
+    { to: "/admin/tax-rates", label: "GST rates", icon: Percent },
     { to: "/admin/integrations", label: "Integrations", icon: Plug },
   ] },
   { title: "Operations", items: [
@@ -34,8 +36,8 @@ export const RETAIL_NAV: NavGroup[] = [
     { to: "/pos", label: "Open POS", icon: ShoppingCart, roles: ["RETAILER_ADMIN", "STORE_MANAGER", "CASHIER"] },
   ] },
   { title: "Stock", items: [
-    { to: "/retail/expiry", label: "Expiry watch", icon: CalendarClock },
-    { to: "/retail/products", label: "Products", icon: PackageSearch },
+    { to: "/retail/expiry", label: "Expiry watch", icon: CalendarClock, roles: ["RETAILER_ADMIN", "STORE_MANAGER", "INVENTORY_MANAGER", "CASHIER"] },
+    { to: "/retail/products", label: "Products", icon: PackageSearch, roles: ["RETAILER_ADMIN", "STORE_MANAGER", "INVENTORY_MANAGER", "CASHIER"] },
     { to: "/retail/inventory", label: "Inventory", icon: Boxes },
     { to: "/retail/purchases", label: "Purchases", icon: Truck },
   ] },
@@ -45,7 +47,7 @@ export const RETAIL_NAV: NavGroup[] = [
     { to: "/retail/reports", label: "Reports", icon: BarChart3 },
   ] },
   { title: "Business", items: [
-    { to: "/retail/stores", label: "Stores & staff", icon: Store, roles: ["RETAILER_ADMIN"] },
+    { to: "/retail/stores", label: "Stores & staff", icon: Store, roles: MANAGERS },
     { to: "/retail/integrations", label: "POS integration", icon: Plug, roles: ["RETAILER_ADMIN"] },
     { to: "/retail/subscription", label: "Subscription", icon: FileText, roles: ["RETAILER_ADMIN"] },
     { to: "/retail/settings", label: "Settings", icon: ClipboardList, roles: ["RETAILER_ADMIN"] },
@@ -53,7 +55,11 @@ export const RETAIL_NAV: NavGroup[] = [
 ];
 
 export function AppShell({ nav, area }: { nav: NavGroup[]; area: "admin" | "retail" }) {
-  const { user, signOut } = useAuth();
+  const { user, me, signOut, switchTenant } = useAuth();
+  const stores = useStores(area === "retail");
+  const otherTenants = me?.kind === "staff" ? me.memberships.filter((m) => m.tenantId !== me.activeTenant?.id) : [];
+  const leave = async () => { await signOut(); navigate("/login"); };
+  const switchTo = async (id: string | null) => { setMenu(false); navigate((await switchTenant(id)).home); };
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [menu, setMenu] = useState(false);
@@ -97,7 +103,7 @@ export function AppShell({ nav, area }: { nav: NavGroup[]; area: "admin" | "reta
           </div>
         ))}
       </nav>
-      <div className="border-t border-brand-800 px-5 py-3 text-[11px] text-brand-300">v0.2 · Phase 2 preview · sample data</div>
+      <div className="border-t border-brand-800 px-5 py-3 text-[11px] text-brand-300">v0.4 · Phase 4 · dashboards show sample data</div>
     </div>
   );
 
@@ -116,9 +122,9 @@ export function AppShell({ nav, area }: { nav: NavGroup[]; area: "admin" | "reta
           {area === "retail" && (
             <label className="hidden sm:flex items-center gap-2 text-sm">
               <Store size={16} className="text-ink-500" aria-hidden="true" />
-              <select className="input h-9 w-auto pr-8" defaultValue={user?.store ?? "all"} aria-label="Store">
-                {user?.role === "RETAILER_ADMIN" && <option value="all">All stores (5)</option>}
-                {STORES.map((s) => <option key={s.code} value={s.name}>{s.name} · {s.code}</option>)}
+              <select className="input h-9 w-auto pr-8" aria-label="Store">
+                {stores.data && stores.data.length > 1 && <option value="all">All stores ({stores.data.length})</option>}
+                {stores.data?.map((s) => <option key={s.id} value={s.id}>{s.name} · {s.code}</option>)}
               </select>
             </label>
           )}
@@ -134,14 +140,22 @@ export function AppShell({ nav, area }: { nav: NavGroup[]; area: "admin" | "reta
               </span>
               <span className="hidden sm:block text-left leading-tight">
                 <span className="block text-sm font-semibold">{user?.name}</span>
-                <span className="block text-xs text-ink-500">{user ? ROLE_LABEL[user.role] : ""}{user?.store ? ` · ${user.store}` : ""}</span>
+                <span className="block text-xs text-ink-500">{user?.roleLabel}{user?.store ? ` · ${user.store}` : ""}</span>
               </span>
               <ChevronDown size={16} className="text-ink-500" />
             </button>
             {menu && (
               <div className="absolute right-0 mt-2 w-56 card p-1.5 shadow-lg" onMouseLeave={() => setMenu(false)}>
-                <button className="w-full flex items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-ink-100" onClick={() => { signOut(); navigate("/login"); }}>
-                  <LogOut size={16} /> Sign out / switch role
+                {otherTenants.map((m) => (
+                  <button key={m.tenantId} className="w-full flex items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-ink-100" onClick={() => switchTo(m.tenantId)}>
+                    <Repeat size={16} className="shrink-0" /> Switch to {m.legalName}
+                  </button>
+                ))}
+                {me?.kind === "staff" && me.isSuperAdmin && !me.platform && (
+                  <button className="w-full flex items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-ink-100" onClick={() => switchTo(null)}><Repeat size={16} /> Platform admin</button>
+                )}
+                <button className="w-full flex items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-ink-100" onClick={leave}>
+                  <LogOut size={16} /> Sign out
                 </button>
               </div>
             )}

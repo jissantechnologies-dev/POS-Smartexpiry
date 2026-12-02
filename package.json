@@ -1,13 +1,23 @@
 {
   "name": "smartexpiry",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.4.0",
   "description": "SmartExpiry - Smart Retail POS & Grocery Expiry Management",
   "scripts": {
-    "dev": "pnpm --filter @smartexpiry/web dev",
+    "infra:up": "docker compose -f infra/docker-compose.yml up -d --wait",
+    "infra:down": "docker compose -f infra/docker-compose.yml down",
+    "db:migrate": "pnpm --filter @smartexpiry/db generate && pnpm --filter @smartexpiry/db migrate",
+    "db:seed": "pnpm --filter @smartexpiry/db build && pnpm --filter @smartexpiry/db seed",
+    "bootstrap": "pnpm infra:up && pnpm --filter @smartexpiry/shared build && pnpm db:migrate && pnpm db:seed",
+    "dev": "pnpm --parallel --filter @smartexpiry/api --filter @smartexpiry/web dev",
+    "dev:web": "pnpm --filter @smartexpiry/web dev",
+    "dev:api": "pnpm --filter @smartexpiry/api dev",
     "build": "pnpm -r build",
-    "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r test"
+    "typecheck": "pnpm --filter @smartexpiry/shared build && pnpm --filter @smartexpiry/db build && pnpm -r typecheck",
+    "test": "pnpm --filter @smartexpiry/shared build && pnpm --filter @smartexpiry/db build && pnpm -r test",
+    "db:provision": "pnpm --filter @smartexpiry/shared build && pnpm --filter @smartexpiry/db build && pnpm --filter @smartexpiry/db provision",
+    "db:provision:seed": "pnpm --filter @smartexpiry/shared build && pnpm --filter @smartexpiry/db build && pnpm --filter @smartexpiry/db provision -- --seed",
+    "deploy:web": "pnpm --filter @smartexpiry/shared build && pnpm --filter @smartexpiry/web build:demo"
   },
   "packageManager": "pnpm@12.16.1"
 }

@@ -1,0 +1,44 @@
+import { Inject, Injectable, type OnModuleDestroy } from "@nestjs/common";
+import { createPrismaClient, withContext, lookupLogin, type DbContext, type PrismaClient, type Tx } from "@smartexpiry/db";
+import { CONFIG, type AppConfig } from "../config.js";
+import { currentRequest } from "../common/context.js";
+
+/**
+ * The only way the API touches tenant data. Connects as the restricted runtime role, and
+ * every call runs in a transaction that sets the RLS context first, so a forgotten filter
+ * returns nothing rather than another tenant's rows.
+ */
+@Injectable()
+export class DbService implements OnModuleDestroy {
+  readonly prisma: PrismaClient;
+
+  constructor(@Inject(CONFIG) config: AppConfig) {
+    this.prisma = createPrismaClient(config.appDatabaseUrl);
+  }
+
+  async onModuleDestroy() {
+    await this.prisma.$disconnect();
+  }
+
+  /** Runs as the signed-in principal of the current request. */
+  tx<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
+    const p = currentRequest()?.principal;
+    const ctx: DbContext =
+      p?.kind === "staff" ? { tenantId: p.tenantId, userId: p.userId, platform: p.platform } : {};
+    return withContext(this.prisma, ctx, fn);
+  }
+
+  /** Explicit context, for flows that run before a principal exists (sign-in, registration). */
+  as<T>(ctx: DbContext, fn: (tx: Tx) => Promise<T>): Promise<T> {
+    return withContext(this.prisma, ctx, fn);
+  }
+
+  /** Non-tenant tables only (customers, refresh tokens). RLS context is empty. */
+  global<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
+    return withContext(this.prisma, {}, fn);
+  }
+
+  lookupLogin(login: string) {
+    return lookupLogin(this.prisma, login);
+  }
+}

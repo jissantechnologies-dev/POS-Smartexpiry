@@ -1,56 +1,108 @@
-import { createContext, useContext, useState, type ReactNode } from "react";
-import { DEMO_USERS, type DemoUser, type Role } from "@/mocks/data";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { ROLE_LABELS, type Permission, type StaffRole } from "@smartexpiry/shared";
+import { onUnauthenticated, post, refreshSession, setAccessToken, type Me, type SessionPayload } from "@/lib/api";
+import type { Role } from "@/mocks/data";
 
 /**
- * Demo sign-in for Phase 2. No password is checked and nothing leaves the browser.
- * Phase 3 replaces this with JWT + refresh-token auth against the NestJS API.
+ * Signed-in user, backed by the API (Phase 3). The session survives reloads through
+ * the refresh cookie; the access token is kept in memory only.
  */
-interface AuthState {
-  user: DemoUser | null;
-  signIn: (role: Role) => void;
-  signOut: () => void;
+export interface UserView {
+  name: string;
+  /** Highest role in the active business, used for navigation and labels. */
+  role: Role;
+  roleLabel: string;
+  tenant?: string;
+  store?: string;
 }
 
-const KEY = "se.demoUser";
+interface AuthState {
+  status: "loading" | "anonymous" | "signed-in";
+  me: Me | null;
+  user: UserView | null;
+  can: (p: Permission) => boolean;
+  signIn: (login: string, password: string) => Promise<Me>;
+  acceptSession: (s: SessionPayload) => Me;
+  switchTenant: (tenantId: string | null) => Promise<Me>;
+  signOut: () => Promise<void>;
+  reload: () => Promise<void>;
+}
+
+const RANK: StaffRole[] = ["SUPER_ADMIN", "RETAILER_ADMIN", "STORE_MANAGER", "INVENTORY_MANAGER", "CASHIER", "SUPPLIER"];
 const AuthCtx = createContext<AuthState | null>(null);
 
-function load(): DemoUser | null {
-  try {
-    const id = localStorage.getItem(KEY);
-    return DEMO_USERS.find((u) => u.id === id) ?? null;
-  } catch {
-    return null;
-  }
+function toUser(me: Me | null): UserView | null {
+  if (!me) return null;
+  if (me.kind === "customer") return { name: me.customer.name ?? me.customer.mobile, role: "CUSTOMER", roleLabel: "Customer" };
+  const top = [...me.roles].sort((a, b) => RANK.indexOf(a.role) - RANK.indexOf(b.role))[0];
+  const role = (top?.role ?? "SUPPLIER") as Role;
+  return {
+    name: me.user.name,
+    role,
+    roleLabel: ROLE_LABELS[role as StaffRole] ?? role,
+    tenant: me.activeTenant?.legalName,
+    store: top?.storeName ?? undefined,
+  };
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<DemoUser | null>(load);
+  const qc = useQueryClient();
+  const [me, setMe] = useState<Me | null>(null);
+  const [status, setStatus] = useState<AuthState["status"]>("loading");
 
-  const signIn = (role: Role) => {
-    const u = DEMO_USERS.find((x) => x.role === role) ?? DEMO_USERS[0]!;
-    try { localStorage.setItem(KEY, u.id); } catch { /* storage blocked; session-only */ }
-    setUser(u);
-  };
-  const signOut = () => {
-    try { localStorage.removeItem(KEY); } catch { /* ignore */ }
-    setUser(null);
-  };
+  const acceptSession = useCallback((s: SessionPayload) => {
+    setAccessToken(s.accessToken);
+    setMe(s.me);
+    setStatus("signed-in");
+    return s.me;
+  }, []);
 
-  return <AuthCtx.Provider value={{ user, signIn, signOut }}>{children}</AuthCtx.Provider>;
+  const drop = useCallback(() => {
+    setAccessToken(null);
+    setMe(null);
+    setStatus("anonymous");
+    qc.clear();
+  }, [qc]);
+
+  const reload = useCallback(async () => {
+    const s = await refreshSession();
+    if (s) acceptSession(s); else drop();
+  }, [acceptSession, drop]);
+
+  useEffect(() => {
+    onUnauthenticated(drop);
+    void reload();
+  }, [drop, reload]);
+
+  const value = useMemo<AuthState>(() => ({
+    status,
+    me,
+    user: toUser(me),
+    can: (p) => me?.kind === "staff" && me.permissions.includes(p),
+    acceptSession,
+    reload,
+    async signIn(login, password) {
+      const s = await post<SessionPayload>("/auth/login", { login, password });
+      qc.clear();
+      return acceptSession(s);
+    },
+    async switchTenant(tenantId) {
+      const s = await post<SessionPayload>("/auth/switch-tenant", { tenantId });
+      qc.clear();
+      return acceptSession(s);
+    },
+    async signOut() {
+      await post("/auth/logout").catch(() => undefined);
+      drop();
+    },
+  }), [status, me, acceptSession, reload, drop, qc]);
+
+  return <AuthCtx.Provider value={value}>{children}</AuthCtx.Provider>;
 }
 
 export function useAuth(): AuthState {
   const ctx = useContext(AuthCtx);
   if (!ctx) throw new Error("useAuth must be used inside AuthProvider");
   return ctx;
-}
-
-/** Where each role lands after sign-in. */
-export function homeFor(role: Role): string {
-  switch (role) {
-    case "SUPER_ADMIN": return "/admin";
-    case "CASHIER": return "/pos";
-    case "CUSTOMER": return "/customer";
-    default: return "/retail";
-  }
 }

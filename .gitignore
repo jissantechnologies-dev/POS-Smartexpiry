@@ -3,6 +3,8 @@ dist
 .env
 .env.*
 !.env.example
+!.env.deploy.example
+!apps/web/.env.demo
 *.log
 coverage
 playwright-report
@@ -10,3 +12,4 @@ test-results
 .turbo
 .vercel
 *.tsbuildinfo
+packages/db/src/generated
