@@ -184,6 +184,6 @@ describe("staff roles inside a business", () => {
     const ok = await admin.patch("/tenant/settings", { fefo: "STRICT", offlineHours: 12 });
     expect(ok.body).toMatchObject({ fefo: "STRICT", offlineHours: 12, rounding: "NEAREST_RUPEE" });
     const audit = (await admin.get("/audit?limit=5")).body.items;
-    expect(audit[0]).toMatchObject({ action: "tenant.settings.update", actorName: "Vikram Shetty" });
+    expect(audit[0]).toMatchObject({ action: "tenant.settings.update", actor: { kind: "staff", name: "Vikram Shetty" } });
   });
 });

@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { Inject, Injectable, Logger, type OnModuleInit } from "@nestjs/common";
 import type { Prisma, Tx } from "@smartexpiry/db";
-import { correctionMessage, istDate, reminderMessage, type NotificationKind } from "@smartexpiry/shared";
+import { correctionMessage, istDate, reminderMessage, renderTemplate, type NotificationKind } from "@smartexpiry/shared";
 import { CONFIG, type AppConfig } from "../config.js";
 import { RedisService } from "../common/infra.js";
 import { DbService } from "../db/db.service.js";
 import { IntegrationQueue } from "../integrations/queue.js";
 import { ymd } from "../catalogue/common.js";
 import { esc, MailSender, PushSender } from "./channels.js";
+import { TemplateService } from "../reports/templates.js";
 
 const DAY = 86_400_000;
 const MAX_ATTEMPTS = 3;
@@ -40,6 +41,7 @@ export class NotificationService implements OnModuleInit {
     private readonly queue: IntegrationQueue,
     private readonly push: PushSender,
     private readonly mail: MailSender,
+    private readonly templates: TemplateService,
     @Inject(CONFIG) private readonly config: AppConfig,
   ) {}
 
@@ -51,6 +53,7 @@ export class NotificationService implements OnModuleInit {
 
   /** Sends what's due. Returns the counts, for the worker log and tests. */
   async sendDue(now = new Date(), limit = 300): Promise<{ sent: number; skipped: number; messages: number }> {
+    const source = await this.templates.source();
     const out = await this.db.as({ worker: true }, async (tx) => {
       const due = await tx.$queryRaw<{ id: string }[]>`
         SELECT id FROM reminders WHERE status = 'PENDING' AND due_at <= ${now} ORDER BY due_at LIMIT ${limit} FOR UPDATE SKIP LOCKED`;
@@ -87,7 +90,7 @@ export class NotificationService implements OnModuleInit {
         const lines = [...byItem.values()].map((r) => ({ name: r.item.name, daysLeft: daysBetween(today, ymd(r.item.expiryDate)!) }));
         const first = group[0]!;
         const locale = customers.get(first.customerId)?.locale ?? "en-IN";
-        const msg = reminderMessage(locale, lines);
+        const msg = reminderMessage(locale, lines, source);
         const single = byItem.size === 1;
         const ids = await this.record(tx, {
           customerId: first.customerId, householdId: single ? first.householdId : null, itemId: single ? first.itemId : null,
@@ -234,6 +237,7 @@ export class NotificationService implements OnModuleInit {
 
   /** UC-08: a shop corrected a batch's date; members of households holding it hear about it. */
   async batchCorrected(tenantId: string, batchId: string, newDate: string, now = new Date()) {
+    const source = await this.templates.source();
     const messages = await this.db.as({ worker: true, platform: true }, async (tx) => {
       const items = await tx.householdItem.findMany({
         where: { batchId, tenantId, status: "ACTIVE", expirySource: "RETAILER_BATCH", expiryDate: new Date(`${newDate}T00:00:00Z`) },
@@ -247,7 +251,7 @@ export class NotificationService implements OnModuleInit {
         select: { householdId: true, customerId: true, notifyPush: true, customer: { select: { locale: true } } },
       });
       return items.flatMap((i) => members.filter((m) => m.householdId === i.householdId).map((m) => {
-        const msg = correctionMessage(m.customer.locale, i.name, shop, newDate);
+        const msg = correctionMessage(m.customer.locale, i.name, shop, newDate, source);
         return { customerId: m.customerId, householdId: i.householdId, itemId: i.id, kind: "EXPIRY_CORRECTED" as const, title: msg.title, body: msg.body, data: { type: "correction", itemId: i.id }, push: m.notifyPush };
       }));
     });
@@ -259,17 +263,14 @@ export class NotificationService implements OnModuleInit {
   async inviteSent(mobile: string, inviter: string, household: string) {
     const customer = await this.db.as({ worker: true }, (tx) => tx.customer.findUnique({ where: { mobile }, select: { id: true, locale: true } }));
     if (!customer) return;
-    const hi = customer.locale === "hi-IN";
-    await this.notify([{
-      customerId: customer.id, householdId: null, itemId: null, kind: "INVITE",
-      title: hi ? `${inviter} ने आपको "${household}" में जोड़ने का न्योता भेजा` : `${inviter} invited you to "${household}"`,
-      body: hi ? "परिवार टैब खोलकर जुड़ें।" : "Open the Family tab to join and share the kitchen.",
-      data: { type: "invite" }, push: true,
-    }]);
+    const msg = renderTemplate((await this.templates.source())("household.invite", customer.locale), { inviter, household });
+    await this.notify([{ customerId: customer.id, householdId: null, itemId: null, kind: "INVITE", ...msg, data: { type: "invite" }, push: true }]);
   }
 
   /** A test message to the customer's own phone, from Account → Reminders. */
   async test(customerId: string) {
-    await this.notify([{ customerId, householdId: null, itemId: null, kind: "TEST", title: "Notifications are working", body: "This is how SmartExpiry reminders will reach you.", data: { type: "test" }, push: true }]);
+    const c = await this.db.as({ worker: true }, (tx) => tx.customer.findUnique({ where: { id: customerId }, select: { locale: true } }));
+    const msg = renderTemplate((await this.templates.source())("test", c?.locale ?? "en-IN"), {});
+    await this.notify([{ customerId, householdId: null, itemId: null, kind: "TEST", ...msg, data: { type: "test" }, push: true }]);
   }
 }

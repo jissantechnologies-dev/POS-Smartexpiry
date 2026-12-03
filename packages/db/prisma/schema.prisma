@@ -342,6 +342,8 @@ model AuditLog {
 
   @@index([tenantId, at])
   @@index([tenantId, entity, entityId])
+  @@index([at])
+  @@index([tenantId, action])
   @@map("audit_logs")
 }
 
@@ -1000,6 +1002,7 @@ model Payment {
   shift      Shift?      @relation(fields: [tenantId, shiftId], references: [tenantId, id])
 
   @@index([tenantId, shiftId])
+  @@index([tenantId, saleId])
   @@map("payments")
 }
 
@@ -1030,6 +1033,7 @@ model SaleReturn {
 
   @@unique([tenantId, number])
   @@unique([tenantId, id])
+  @@index([tenantId, createdAt])
   @@map("sale_returns")
 }
 
@@ -1555,4 +1559,18 @@ model StaffDigest {
 
   @@id([userId, day])
   @@map("staff_digests")
+}
+
+/// Phase 10: Super Admin's wording for a customer message in one language. No row means the
+/// built-in text (packages/shared/src/templates.ts). History is in the audit log.
+model MessageTemplate {
+  key       String   @db.VarChar(40)
+  locale    String   @db.VarChar(8)
+  title     String
+  body      String
+  updatedBy String?  @map("updated_by") @db.Uuid
+  updatedAt DateTime @default(now()) @map("updated_at")
+
+  @@id([key, locale])
+  @@map("message_templates")
 }

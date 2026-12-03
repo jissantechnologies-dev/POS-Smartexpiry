@@ -13,6 +13,7 @@ import { seedInventory } from "./seed-inventory.js";
 import { DEMO_PINS, seedPos } from "./seed-pos.js";
 import { seedIntegrations } from "./seed-integrations.js";
 import { seedHouseholds } from "./seed-households.js";
+import { seedHistory } from "./seed-history.js";
 import { DEFAULT_REMINDER_RULES, PLANS, type PlanCode } from "@smartexpiry/shared";
 import type { HostingTier, Offering, RoleCode, TenantStatus } from "./generated/client.js";
 
@@ -151,13 +152,14 @@ async function seedTenant(tx: Tx, t: SeedTenant, passwordHash: string, approver:
   return tenant;
 }
 
-export async function seed(url: string, opts: { quiet?: boolean } = {}) {
+/** `history` (default on) adds six weeks of FreshMart bills and wastage for reports; the API tests seed without it. */
+export async function seed(url: string, opts: { quiet?: boolean; history?: boolean } = {}) {
   const prisma = createPrismaClient(url);
   const passwordHash = await hash(DEMO_PASSWORD, { algorithm: 2 /* Argon2id */ });
 
   await withContext(prisma, { platform: true }, async (tx) => {
     // Children first. audit_logs is append-only for the API role; the owner may clear it in dev.
-    await tx.$executeRawUnsafe("TRUNCATE staff_digests, reminder_rules, consent_events, expiry_changes, item_events, household_items, household_invites, household_members, retailer_consents, households, webhook_deliveries, item_mappings, imported_transactions, integration_connections, sync_issues, payments, sale_return_lines, sale_returns, sale_allocations, sale_lines, sales, shifts, invoice_blocks, terminals, alerts, stock_count_lines, stock_counts, stock_transfer_lines, stock_transfers, stock_adjustment_lines, stock_adjustments, goods_receipt_lines, goods_receipts, purchase_order_lines, purchase_orders, suppliers, doc_sequences, outbox, stock_movements, stock_levels, batches, tenant_products, products, tax_rates, audit_logs, refresh_tokens, user_roles, locations, stores, subscriptions, tenants, users, customers RESTART IDENTITY CASCADE");
+    await tx.$executeRawUnsafe("TRUNCATE message_templates, staff_digests, reminder_rules, consent_events, expiry_changes, item_events, household_items, household_invites, household_members, retailer_consents, households, webhook_deliveries, item_mappings, imported_transactions, integration_connections, sync_issues, payments, sale_return_lines, sale_returns, sale_allocations, sale_lines, sales, shifts, invoice_blocks, terminals, alerts, stock_count_lines, stock_counts, stock_transfer_lines, stock_transfers, stock_adjustment_lines, stock_adjustments, goods_receipt_lines, goods_receipts, purchase_order_lines, purchase_orders, suppliers, doc_sequences, outbox, stock_movements, stock_levels, batches, tenant_products, products, tax_rates, audit_logs, refresh_tokens, user_roles, locations, stores, subscriptions, tenants, users, customers RESTART IDENTITY CASCADE");
 
     const superAdmin = await tx.user.create({
       data: { id: randomUUID(), name: "Ananya Rao", email: "ananya@smartexpiry.in", mobile: "+919800000001", passwordHash, mobileVerifiedAt: new Date(), emailVerifiedAt: new Date() },
@@ -175,7 +177,9 @@ export async function seed(url: string, opts: { quiet?: boolean } = {}) {
       data: DEFAULT_REMINDER_RULES.map((r) => ({ id: randomUUID(), version: r.version, label: r.label, minShelfHrs: r.minShelfHrs, maxShelfHrs: r.maxShelfHrs, offsetsHrs: r.offsetsHrs })),
     });
     await seedHouseholds(tx);
-  }, { timeout: 60_000 });
+    // After households, so none of the history links to a shopper's kitchen.
+    if (opts.history !== false) await seedHistory(tx);
+  }, { timeout: 180_000 });
 
   const counts = await withContext(prisma, { platform: true }, async (tx) => ({
     tenants: await tx.tenant.count(), stores: await tx.store.count(), users: await tx.user.count(),

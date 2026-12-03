@@ -40,9 +40,9 @@ export interface Session {
   del(path: string): request.Test;
 }
 
-/** Fresh seed + empty Redis + a running app, per test file. */
-export async function startHarness(): Promise<Harness> {
-  await seed(TEST_ENV.DATABASE_URL, { quiet: true });
+/** Fresh seed + empty Redis + a running app, per test file. `history` adds six weeks of bills (reports). */
+export async function startHarness(opts: { history?: boolean } = {}): Promise<Harness> {
+  await seed(TEST_ENV.DATABASE_URL, { quiet: true, history: !!opts.history });
   const redis = new Redis(TEST_ENV.REDIS_URL);
   await redis.flushdb();
   await redis.quit();

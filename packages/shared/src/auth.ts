@@ -32,6 +32,8 @@ export type Permission =
   | "platform.tax.manage"
   // Phase 9: reminder rules and the notification log
   | "platform.notifications.manage"
+  // Phase 10: reports (sales parts also need sales.read; store managers see their stores)
+  | "reports.read"
   // tenant
   | "tenant.read"
   | "tenant.settings.manage"
@@ -76,19 +78,19 @@ export const ROLE_PERMISSIONS: Record<StaffRole, readonly Permission[]> = {
     "catalogue.read", "catalogue.manage", "products.propose", "batches.manage", "stock.read",
     "suppliers.read", "suppliers.manage", "purchases.create", "purchases.approve", "goods.receive",
     "stock.adjust", "transfers.manage", "counts.manage", "alerts.read",
-    "sales.read", "sales.refund", "terminals.manage", "integrations.manage",
+    "sales.read", "sales.refund", "terminals.manage", "integrations.manage", "reports.read",
   ],
   // Store-scoped: what they can see and manage is limited to their assigned store(s).
   STORE_MANAGER: [
     "tenant.read", "stores.read", "users.read", "users.manage", "pos.bill", "catalogue.read", "batches.manage", "stock.read",
     "suppliers.read", "purchases.create", "purchases.approve", "goods.receive", "stock.adjust", "transfers.manage", "counts.manage", "alerts.read",
-    "sales.read", "sales.refund", "terminals.manage",
+    "sales.read", "sales.refund", "terminals.manage", "reports.read",
   ],
   CASHIER: ["tenant.read", "stores.read", "pos.bill", "catalogue.read", "stock.read"],
   // Raises orders and moves stock, but can't approve purchase orders (segregation of duties).
   INVENTORY_MANAGER: [
     "tenant.read", "stores.read", "catalogue.read", "catalogue.manage", "products.propose", "batches.manage", "stock.read",
-    "suppliers.read", "suppliers.manage", "purchases.create", "goods.receive", "stock.adjust", "transfers.manage", "counts.manage", "alerts.read",
+    "suppliers.read", "suppliers.manage", "purchases.create", "goods.receive", "stock.adjust", "transfers.manage", "counts.manage", "alerts.read", "reports.read",
   ],
   SUPPLIER: ["tenant.read"],
 };

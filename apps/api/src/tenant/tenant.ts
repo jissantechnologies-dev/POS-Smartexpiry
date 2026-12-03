@@ -15,7 +15,6 @@ import { AppError, Problems } from "../common/problem.js";
 import { currentStaff } from "../common/context.js";
 import { AllowInactiveTenant, RequirePermissions } from "../auth/decorators.js";
 import { mobileOrThrow } from "../auth/auth.service.js";
-import { serializeAudit } from "../platform/platform.js";
 
 const STATE_CODES = GST_STATES.map(([c]) => c);
 const TENANT_ROLES = STAFF_ROLES.filter((r) => r !== "SUPER_ADMIN");
@@ -66,11 +65,6 @@ export class StaffCreateDto {
 export class RoleGrantDto {
   @ApiProperty({ enum: TENANT_ROLES }) @IsIn(TENANT_ROLES) role: StaffRole;
   @ApiPropertyOptional({ format: "uuid" }) @IsOptional() @IsUUID() storeId?: string;
-}
-
-export class TenantAuditQuery {
-  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() cursor?: number;
-  @ApiPropertyOptional({ default: 50 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;
 }
 
 // ------------------------------------------------------------------ service
@@ -319,18 +313,6 @@ Sign in at ${link} with this email or your mobile number.${out.existingAccount ?
     });
   }
 
-  async auditLog(q: TenantAuditQuery) {
-    const limit = q.limit ?? 50;
-    return this.db.tx(async (tx) => {
-      const rows = await tx.auditLog.findMany({
-        where: q.cursor ? { id: { lt: BigInt(q.cursor) } } : {}, orderBy: { id: "desc" }, take: limit + 1,
-      });
-      const actorIds = [...new Set(rows.map((r) => r.actorId).filter((a): a is string => !!a))];
-      const actors = await tx.user.findMany({ where: { id: { in: actorIds } }, select: { id: true, name: true } });
-      const out = serializeAudit(rows, limit);
-      return { ...out, items: out.items.map((r) => ({ ...r, actorName: actors.find((a) => a.id === r.actorId)?.name ?? null })) };
-    });
-  }
 }
 
 // ------------------------------------------------------------------ controllers
@@ -372,6 +354,4 @@ export class TenantController {
   @Delete("users/:id/roles/:roleId") @HttpCode(204) @RequirePermissions("users.manage")
   revoke(@Param("id", ParseUUIDPipe) id: string, @Param("roleId", ParseUUIDPipe) roleId: string) { return this.svc.revokeRole(id, roleId); }
 
-  @Get("audit") @RequirePermissions("audit.read")
-  audit(@Query() q: TenantAuditQuery) { return this.svc.auditLog(q); }
 }

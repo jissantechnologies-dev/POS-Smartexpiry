@@ -18,6 +18,9 @@ import { ReminderPlanner } from "./notify/planner.js";
 import { NotificationService } from "./notify/notifications.js";
 import { OutboxRelay, StaffDigest, WorkerLoop } from "./notify/worker.js";
 import { CustomerNotifyController, CustomerNotifyService, NotifyAdminController, NotifyAdminService } from "./notify/controllers.js";
+import { RetailReports, RetailReportsController } from "./reports/retail.js";
+import { AuditSearchService, PlatformReports, PlatformReportsController, TenantAuditController } from "./reports/platform.js";
+import { TemplateService, TemplatesController } from "./reports/templates.js";
 import { PrincipalService } from "./auth/principal.service.js";
 import { TokensService } from "./auth/tokens.service.js";
 import { RegistrationController, RegistrationService } from "./registration/registration.js";
@@ -52,7 +55,7 @@ class HealthController {
       this.db.prisma.$queryRaw`SELECT 1`.then(() => "ok").catch(() => "down"),
       this.redis.client.ping().then(() => "ok").catch(() => "down"),
     ]);
-    return { status: db === "ok" && redis === "ok" ? "ok" : "degraded", db, redis, version: "0.9.0" };
+    return { status: db === "ok" && redis === "ok" ? "ok" : "degraded", db, redis, version: "0.10.0" };
   }
 }
 
@@ -70,7 +73,8 @@ export class AppModule implements NestModule {
         PurchasingController, StockOpsController, AlertsController, TerminalsController, SalesController, PosOpsController,
         IntegrationApiController, IntegrationMonitorController, ConnectionsController,
         HouseholdsController, ItemsController, ConsentsController, TillConsentController,
-        CustomerNotifyController, NotifyAdminController],
+        CustomerNotifyController, NotifyAdminController,
+        RetailReportsController, PlatformReportsController, TenantAuditController, TemplatesController],
       providers: [
         { provide: CONFIG, useValue: config },
         DbService, RedisService, PasswordService, AuditService,
@@ -81,6 +85,7 @@ export class AppModule implements NestModule {
         IntegrationQueue, IntegrationSecrets, WebhooksService, InboundAuthService, ImportsService, ConnectionsService,
         CustomerService, HouseholdsService, ItemsService, ConsentsService, TillConsentService,
         ReminderPlanner, NotificationService, OutboxRelay, StaffDigest, WorkerLoop, CustomerNotifyService, NotifyAdminService,
+        RetailReports, PlatformReports, AuditSearchService, TemplateService,
         // Order matters: rate limit first, then authentication and authorisation.
         { provide: APP_GUARD, useClass: ThrottlerGuard },
         { provide: APP_GUARD, useClass: AuthGuard },

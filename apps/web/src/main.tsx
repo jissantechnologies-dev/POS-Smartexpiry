@@ -15,6 +15,10 @@ import AdminDashboard from "./pages/AdminDashboard";
 import Retailers from "./pages/admin/Retailers";
 import MasterProducts from "./pages/admin/Products";
 import AdminNotifications from "./pages/admin/Notifications";
+import Templates from "./pages/admin/Templates";
+import Usage from "./pages/admin/Usage";
+import AuditLog from "./pages/AuditLog";
+import Reports from "./pages/retail/Reports";
 import Products from "./pages/retail/Products";
 import Expiry from "./pages/retail/Expiry";
 import Purchases from "./pages/retail/Purchases";
@@ -80,6 +84,9 @@ const router = createBrowserRouter([
       { path: "tax-rates", element: <MasterProducts view="tax" /> },
       { path: "reminder-rules", element: <AdminNotifications view="rules" /> },
       { path: "notifications", element: <AdminNotifications view="log" /> },
+      { path: "templates", element: <Templates /> },
+      { path: "usage", element: <Usage /> },
+      { path: "audit", element: <AuditLog platform /> },
       { path: "*", element: <ComingSoon /> },
     ],
   },
@@ -99,6 +106,8 @@ const router = createBrowserRouter([
       { path: "customers", element: <RequireRole roles={RETAIL_ROLES} permission="sales.read"><Customers /></RequireRole> },
       { path: "alerts", element: <RequireRole roles={RETAIL_ROLES} permission="alerts.read"><Alerts /></RequireRole> },
       { path: "integrations", element: <RequireRole roles={RETAIL_ROLES} permission="integrations.manage"><Integrations /></RequireRole> },
+      { path: "reports", element: <RequireRole roles={RETAIL_ROLES} permission="reports.read"><Reports /></RequireRole> },
+      { path: "audit", element: <RequireRole roles={RETAIL_ROLES} permission="audit.read"><AuditLog platform={false} /></RequireRole> },
       { path: "*", element: <ComingSoon /> },
     ],
   },

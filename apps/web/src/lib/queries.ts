@@ -18,32 +18,6 @@ function fromMock<T>(data: T, ms = 250): Promise<T> {
 
 export const useProducts = () => useQuery({ queryKey: ["products"], queryFn: () => fromMock(mock.PRODUCTS, 150) });
 
-export const useRetailerDashboard = () =>
-  useQuery({
-    queryKey: ["retailer", "dashboard"],
-    queryFn: () =>
-      fromMock({
-        kpis: mock.RETAILER_KPIS,
-        sales: mock.SALES_14D,
-        stores: mock.STORES,
-        expiring: mock.EXPIRING_BATCHES,
-        lowStock: mock.LOW_STOCK,
-      }),
-  });
-
-export const usePlatformDashboard = () =>
-  useQuery({
-    queryKey: ["platform", "dashboard"],
-    queryFn: () =>
-      fromMock({
-        kpis: mock.PLATFORM_KPIS,
-        mrr: mock.MRR_12M,
-        tenants: mock.TENANTS,
-        integrations: mock.INTEGRATIONS,
-        audit: mock.AUDIT_EVENTS,
-      }),
-  });
-
 export const useHousehold = () =>
   useQuery({ queryKey: ["me", "household"], queryFn: () => fromMock({ items: mock.HOUSEHOLD_ITEMS, family: mock.FAMILY }) });
 
@@ -59,9 +33,9 @@ export interface PlatformOverview {
   mrrPaise: number;
 }
 
-export const useTenantList = (status: string, q: string) =>
+export const useTenantList = (status: string, q: string, enabled = true) =>
   useQuery({
-    queryKey: ["admin", "tenants", status, q],
+    queryKey: ["admin", "tenants", status, q], enabled,
     queryFn: () => {
       const params = new URLSearchParams({ limit: "100" });
       if (status) params.set("status", status);

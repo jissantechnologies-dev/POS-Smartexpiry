@@ -22,6 +22,7 @@ export const ADMIN_NAV: NavGroup[] = [
     { to: "/admin/products", label: "Product master", icon: PackageSearch },
     { to: "/admin/tax-rates", label: "GST rates", icon: Percent },
     { to: "/admin/integrations", label: "Integrations", icon: Plug },
+    { to: "/admin/usage", label: "Usage report", icon: BarChart3 },
   ] },
   { title: "Operations", items: [
     { to: "/admin/reminder-rules", label: "Reminder rules", icon: CalendarClock },
@@ -49,12 +50,13 @@ export const RETAIL_NAV: NavGroup[] = [
   { title: "Sales", items: [
     { to: "/retail/invoices", label: "Invoices", icon: Receipt, roles: MANAGERS },
     { to: "/retail/customers", label: "Customers", icon: Users, roles: MANAGERS },
-    { to: "/retail/reports", label: "Reports", icon: BarChart3 },
+    { to: "/retail/reports", label: "Reports", icon: BarChart3, roles: ["RETAILER_ADMIN", "STORE_MANAGER", "INVENTORY_MANAGER"] },
   ] },
   { title: "Business", items: [
     { to: "/retail/stores", label: "Stores & staff", icon: Store, roles: MANAGERS },
     { to: "/retail/integrations", label: "POS integration", icon: Plug, roles: ["RETAILER_ADMIN"] },
     { to: "/retail/subscription", label: "Subscription", icon: FileText, roles: ["RETAILER_ADMIN"] },
+    { to: "/retail/audit", label: "Audit log", icon: ScrollText, roles: ["RETAILER_ADMIN"] },
     { to: "/retail/settings", label: "Settings", icon: ClipboardList, roles: ["RETAILER_ADMIN"] },
   ] },
 ];

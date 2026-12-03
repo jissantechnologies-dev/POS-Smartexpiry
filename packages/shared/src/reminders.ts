@@ -1,3 +1,4 @@
+import { builtInTemplate, renderTemplate, templateLocale, type TemplateSource } from "./templates.js";
 /**
  * Reminder rules from the Phase 1 SRS (M8, FR-REM). From Phase 9 they are versioned rows the
  * Super Admin edits; this is version 1, the seed data, and the pure planning functions that the
@@ -214,32 +215,30 @@ function when(days: number, hi: boolean): string {
 }
 
 /**
- * The notification for one or more items (a daily digest groups them, FR-REM-05). Hindi for hi-IN;
+ * The notification for one or more items (a daily digest groups them, FR-REM-05), from the message
+ * templates (built-in, or Super Admin's overrides when `source` supplies them). Hindi for hi-IN;
  * other Indian languages fall back to English until their translations are reviewed.
  */
-export function reminderMessage(locale: string, lines: ReminderLine[]): { title: string; body: string } {
-  const hi = locale === "hi-IN";
+export function reminderMessage(locale: string, lines: ReminderLine[], source: TemplateSource = builtInTemplate): { title: string; body: string } {
+  const hi = templateLocale(locale) === "hi-IN";
   const sorted = [...lines].sort((a, b) => a.daysLeft - b.daysLeft);
   if (sorted.length === 1) {
     const l = sorted[0]!;
-    if (hi) return { title: l.daysLeft < 0 ? `${l.name} की तारीख निकल चुकी है` : `${l.name} ${when(l.daysLeft, true)} एक्सपायर होगा`, body: "जल्दी इस्तेमाल करें, या इस्तेमाल हो गया तो बताएं।" };
-    return {
-      title: l.daysLeft < 0 ? `${l.name} has expired` : `${l.name} expires ${when(l.daysLeft, false)}`,
-      body: l.daysLeft < 0 ? "Check it before use, or mark it thrown away." : "Use it soon, or tap to mark it used.",
-    };
+    if (l.daysLeft < 0) return renderTemplate(source("reminder.expired", locale), { item: l.name });
+    return renderTemplate(source("reminder.upcoming", locale), { item: l.name, when: when(l.daysLeft, hi) });
   }
   const shown = sorted.slice(0, 3).map((l) => `${l.name} (${when(l.daysLeft, hi)})`);
   const more = sorted.length - shown.length;
-  if (hi) return { title: `${sorted.length} चीज़ें जल्दी इस्तेमाल करें`, body: shown.join(", ") + (more > 0 ? ` और ${more} अन्य` : "") };
-  return { title: `${sorted.length} items to use soon`, body: shown.join(", ") + (more > 0 ? `, and ${more} more` : "") };
+  return renderTemplate(source("reminder.digest", locale), {
+    count: sorted.length, items: shown.join(", "), more: more > 0 ? (hi ? ` और ${more} अन्य` : `, and ${more} more`) : "",
+  });
 }
 
 /** UC-08: a shop corrected the date on a batch the household bought. */
-export function correctionMessage(locale: string, name: string, shop: string, newDate: string): { title: string; body: string } {
+export function correctionMessage(locale: string, name: string, shop: string, newDate: string, source: TemplateSource = builtInTemplate): { title: string; body: string } {
   const [y, m, d] = newDate.split("-").map(Number);
-  const date = new Date(Date.UTC(y!, m! - 1, d!)).toLocaleDateString(locale === "hi-IN" ? "hi-IN" : "en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-  if (locale === "hi-IN") return { title: `${name} की तारीख बदली गई`, body: `${shop} ने इस बैच की एक्सपायरी ${date} कर दी है। रिमाइंडर नई तारीख से आएंगे।` };
-  return { title: `New date for ${name}`, body: `${shop} corrected this batch's expiry to ${date}. Your reminders now follow the new date.` };
+  const date = new Date(Date.UTC(y!, m! - 1, d!)).toLocaleDateString(templateLocale(locale) === "hi-IN" ? "hi-IN" : "en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  return renderTemplate(source("expiry.corrected", locale), { item: name, shop, date });
 }
 
 export const NOTIFICATION_KINDS = ["REMINDER", "DIGEST", "EXPIRY_CORRECTED", "INVITE", "TEST"] as const;

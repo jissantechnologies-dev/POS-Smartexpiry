@@ -21,12 +21,6 @@ export class ListQuery {
   @ApiPropertyOptional({ default: 50 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) limit?: number;
 }
 
-export class AuditQuery {
-  @ApiPropertyOptional() @IsOptional() @IsUUID() tenantId?: string;
-  @ApiPropertyOptional({ description: "id of the last row from the previous page" }) @IsOptional() @Type(() => Number) @IsInt() cursor?: number;
-  @ApiPropertyOptional({ default: 50 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;
-}
-
 export class StatusChangeDto {
   @ApiProperty({ enum: ACTIONS }) @IsIn(ACTIONS as unknown as string[]) action: StatusAction;
   @ApiPropertyOptional({ description: "Required for reject and suspend; shown to the retailer" })
@@ -182,24 +176,6 @@ export class PlatformService {
     });
   }
 
-  async auditLog(q: AuditQuery) {
-    const limit = q.limit ?? 50;
-    return this.db.tx(async (tx) => {
-      const rows = await tx.auditLog.findMany({
-        where: { ...(q.tenantId ? { tenantId: q.tenantId } : {}), ...(q.cursor ? { id: { lt: BigInt(q.cursor) } } : {}) },
-        orderBy: { id: "desc" }, take: limit + 1,
-      });
-      return serializeAudit(rows, limit);
-    });
-  }
-}
-
-export function serializeAudit<R extends { id: bigint }>(rows: R[], limit: number) {
-  const page = rows.slice(0, limit);
-  return {
-    items: page.map((r) => ({ ...r, id: Number(r.id) })),
-    nextCursor: rows.length > limit ? Number(page[page.length - 1]!.id) : null,
-  };
 }
 
 @ApiTags("platform")
@@ -227,6 +203,4 @@ export class PlatformController {
   @ApiOperation({ summary: "Change plan, limits, price or dates" })
   subscription(@Param("id", ParseUUIDPipe) id: string, @Body() dto: SubscriptionUpdateDto) { return this.svc.updateSubscription(id, dto); }
 
-  @Get("audit") @RequirePermissions("platform.audit.read")
-  audit(@Query() q: AuditQuery) { return this.svc.auditLog(q); }
 }

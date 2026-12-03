@@ -15,7 +15,7 @@ async function bootstrap() {
   const doc = new DocumentBuilder()
     .setTitle("SmartExpiry API")
     .setDescription("Portal, POS and customer API. Errors use RFC 9457 problem details with a stable `code`.")
-    .setVersion("0.9.0")
+    .setVersion("0.10.0")
     .addBearerAuth()
     .addCookieAuth("se_rt")
     .addApiKey({ type: "apiKey", in: "header", name: "X-SE-Key", description: "Integration API key; also send X-SE-Timestamp and X-SE-Signature. See docs/integration-guide.md." }, "integration-key")
