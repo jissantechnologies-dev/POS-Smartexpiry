@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import type { MovementType, Tx } from "@smartexpiry/db";
-import { round3, storeScope, type Permission, type TaxRateRow } from "@smartexpiry/shared";
+import { checkBatchDates, docNumber, financialYear, round3, storeScope, type DateCheck, type DocType, type Permission, type TaxRateRow } from "@smartexpiry/shared";
 import { AppError, Problems } from "../common/problem.js";
 import { currentStaff } from "../common/context.js";
 
@@ -96,4 +96,54 @@ export class StockLedger {
 /** Transactional outbox (no RETURNING: tenants can write events but not read them back). */
 export async function emit(tx: Tx, tenantId: string | null, topic: string, payload: Record<string, unknown>) {
   await tx.outbox.createMany({ data: [{ tenantId, topic, payload: payload as object }] });
+}
+
+/** Next document number for a store, e.g. PO/KRM/26-27/00007. Atomic, so two tills never share one. */
+export async function nextDocNumber(tx: Tx, tenantId: string, type: DocType, storeCode: string): Promise<string> {
+  const fy = financialYear(new Date(`${todayIst()}T00:00:00`));
+  const key = `${type}/${storeCode}/${fy}`;
+  const [row] = await tx.$queryRaw<{ seq: number }[]>`
+    INSERT INTO doc_sequences (tenant_id, key, next) VALUES (${tenantId}::uuid, ${key}, 2)
+    ON CONFLICT (tenant_id, key) DO UPDATE SET next = doc_sequences.next + 1
+    RETURNING next - 1 AS seq`;
+  return docNumber(type, storeCode, fy, row!.seq);
+}
+
+export interface IncomingBatch {
+  batchNo: string;
+  mfgDate?: string | null;
+  expiryDate?: string | null;
+  bestBeforeDate?: string | null;
+  qty: number;
+  costPaise?: number | null;
+  supplierId?: string | null;
+}
+
+/** Date checks for stock coming in, against the product's usual shelf life. */
+export function checkIncoming(b: IncomingBatch, typicalShelfLifeDays: number | null): DateCheck {
+  return checkBatchDates({ ...b, mfgDate: b.mfgDate ?? undefined, expiryDate: b.expiryDate ?? undefined, bestBeforeDate: b.bestBeforeDate ?? undefined, typicalShelfLifeDays }, new Date(`${todayIst()}T00:00:00`));
+}
+
+/**
+ * The same batch number and expiry top up the existing batch; anything else is a new batch
+ * (FR-BAT-01, FR-BAT-02). Doesn't move stock: the caller posts the ledger movement.
+ */
+export async function findOrCreateBatch(tx: Tx, tenantId: string, tenantProductId: string, b: IncomingBatch, actorId: string) {
+  const batchNo = b.batchNo.trim().toUpperCase();
+  const expiryDate = toDate(b.expiryDate);
+  const existing = await tx.batch.findFirst({ where: { tenantProductId, batchNo, expiryDate } });
+  if (existing) {
+    const batch = await tx.batch.update({
+      where: { id: existing.id },
+      data: { receivedQty: { increment: b.qty }, supplierId: existing.supplierId ?? b.supplierId ?? null },
+    });
+    return { batch, merged: true };
+  }
+  const batch = await tx.batch.create({
+    data: {
+      tenantId, tenantProductId, batchNo, expiryDate, mfgDate: toDate(b.mfgDate), bestBeforeDate: toDate(b.bestBeforeDate),
+      receivedQty: b.qty, costPaise: b.costPaise ?? null, supplierId: b.supplierId ?? null, createdBy: actorId,
+    },
+  });
+  return { batch, merged: false };
 }

@@ -4,7 +4,6 @@ import { Construction } from "lucide-react";
 /** Which roadmap phase builds each section, from the Phase 1 plan. */
 const PHASE_FOR: [RegExp, string, string][] = [
   [/settings/, "Phase 10", "Reports and admin"],
-  [/inventory|purchases/, "Phase 5", "Inventory and purchasing"],
   [/invoices|customers/, "Phase 6", "Retail POS"],
   [/integrations/, "Phase 7", "Integration engine"],
   [/templates/, "Phase 9", "Reminder engine and notifications"],

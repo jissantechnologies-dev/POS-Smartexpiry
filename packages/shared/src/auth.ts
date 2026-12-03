@@ -45,7 +45,17 @@ export type Permission =
   | "catalogue.manage"
   | "products.propose"
   | "batches.manage"
-  | "stock.read";
+  | "stock.read"
+  // inventory and purchasing (Phase 5)
+  | "suppliers.read"
+  | "suppliers.manage"
+  | "purchases.create"
+  | "purchases.approve"
+  | "goods.receive"
+  | "stock.adjust"
+  | "transfers.manage"
+  | "counts.manage"
+  | "alerts.read";
 
 export const ROLE_PERMISSIONS: Record<StaffRole, readonly Permission[]> = {
   SUPER_ADMIN: [
@@ -56,11 +66,20 @@ export const ROLE_PERMISSIONS: Record<StaffRole, readonly Permission[]> = {
     "tenant.read", "tenant.settings.manage", "subscription.read", "stores.read", "stores.manage",
     "users.read", "users.manage", "audit.read", "pos.bill",
     "catalogue.read", "catalogue.manage", "products.propose", "batches.manage", "stock.read",
+    "suppliers.read", "suppliers.manage", "purchases.create", "purchases.approve", "goods.receive",
+    "stock.adjust", "transfers.manage", "counts.manage", "alerts.read",
   ],
   // Store-scoped: what they can see and manage is limited to their assigned store(s).
-  STORE_MANAGER: ["tenant.read", "stores.read", "users.read", "users.manage", "pos.bill", "catalogue.read", "batches.manage", "stock.read"],
+  STORE_MANAGER: [
+    "tenant.read", "stores.read", "users.read", "users.manage", "pos.bill", "catalogue.read", "batches.manage", "stock.read",
+    "suppliers.read", "purchases.create", "purchases.approve", "goods.receive", "stock.adjust", "transfers.manage", "counts.manage", "alerts.read",
+  ],
   CASHIER: ["tenant.read", "stores.read", "pos.bill", "catalogue.read", "stock.read"],
-  INVENTORY_MANAGER: ["tenant.read", "stores.read", "catalogue.read", "catalogue.manage", "products.propose", "batches.manage", "stock.read"],
+  // Raises orders and moves stock, but can't approve purchase orders (segregation of duties).
+  INVENTORY_MANAGER: [
+    "tenant.read", "stores.read", "catalogue.read", "catalogue.manage", "products.propose", "batches.manage", "stock.read",
+    "suppliers.read", "suppliers.manage", "purchases.create", "goods.receive", "stock.adjust", "transfers.manage", "counts.manage", "alerts.read",
+  ],
   SUPPLIER: ["tenant.read"],
 };
 

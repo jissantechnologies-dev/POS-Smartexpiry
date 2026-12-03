@@ -17,6 +17,8 @@ export interface AppConfig {
   demoMode: boolean;
   /** Proxies in front of the API (Render adds one, a Vercel rewrite another). Decides which client IP rate limits see. */
   trustProxyHops: number;
+  /** Minutes between alert scans of every tenant (0 = off; tests). The worker takes this over in Phase 9. */
+  alertScanMinutes: number;
 }
 
 function required(name: string): string {
@@ -52,6 +54,7 @@ export function loadConfig(): AppConfig {
     isProduction,
     demoMode,
     trustProxyHops: Number(process.env.TRUST_PROXY_HOPS ?? 1),
+    alertScanMinutes: Number(process.env.ALERT_SCAN_MINUTES ?? 15),
   };
 }
 

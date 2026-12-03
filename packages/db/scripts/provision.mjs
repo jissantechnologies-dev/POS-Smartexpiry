@@ -38,7 +38,8 @@ if (!me.rolbypassrls && !me.rolsuper) {
 
 const exists = (await client.query("SELECT 1 FROM pg_roles WHERE rolname = 'smartexpiry_app'")).rowCount > 0;
 const verb = exists ? "ALTER" : "CREATE";
-await client.query(`${verb} ROLE smartexpiry_app LOGIN PASSWORD '${appPassword}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
+// Only a superuser may even restate SUPERUSER in ALTER ROLE (Neon), and new roles are NOSUPERUSER by default.
+await client.query(`${verb} ROLE smartexpiry_app LOGIN PASSWORD '${appPassword}' ${exists ? "" : "NOSUPERUSER "}NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
 await client.query(`GRANT CONNECT ON DATABASE "${db.db}" TO smartexpiry_app`);
 console.log(`${exists ? "Updated" : "Created"} runtime role smartexpiry_app (no BYPASSRLS).`);
 await client.end();

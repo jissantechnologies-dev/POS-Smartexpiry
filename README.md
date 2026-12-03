@@ -52,7 +52,7 @@ Use `127.0.0.1`, not `localhost`, in database URLs: Prisma's engine resolves `lo
 5. The guard reloads the user's roles and tenant status on every request, so removing a role, suspending a
    business or signing out takes effect immediately, not when the 15-minute access token expires.
 
-Phase 4 tables follow the same rules. The product master and GST table are readable by everyone; tenants may
+Phase 4 and 5 tables follow the same rules (Phase 5 receipts and adjustments are append-only too). The product master and GST table are readable by everyone; tenants may
 only *propose* unverified products as themselves, and only the platform verifies or edits. The stock ledger
 and outbox are append-only for the runtime role, and `CHECK (qty >= 0)` backs up the ledger's guarded updates.
 
@@ -84,6 +84,8 @@ every one uses the password `SmartExpiry@2026`.
 | Store Manager (lakshmi@freshmartstores.in) | Sees only Koramangala's staff; can add cashiers and inventory staff there only. |
 | Cashier (ravi.k@freshmartstores.in) | Lands on the POS (still sample data). **Products** and **Expiry watch** are read-only for Koramangala. |
 | Retailer Admin, Phase 4 | **Products**: scan `8901262150040` (milk) or `(01)08906002480128(17)271231(10)MD2` (GS1: fills batch and expiry); scan `2100176012505` (1.25 kg tomato scale label). Add stock to milk with an expiry months away to see the date warning. **Expiry watch**: one expired Dahi batch, 7/15/30-day buckets, correct a date with a reason. |
+| Inventory Manager, Phase 5 (farhan@freshmartstores.in) | **Purchases**: raise a PO and send it for approval (he can't approve his own). **Inventory** → Stock on hand: write off the expired Dahi (valued at cost), move stock between locations, run a stock count. **Alerts**: low stock, 30/15/7-day near-expiry and expired-on-hand. |
+| Store Manager, Phase 5 (lakshmi@freshmartstores.in) | **Purchases**: approve Farhan's pending PO, then **Receive goods** on the approved one: scan a GS1 label to fill batch and expiry, split a line across two batches. **Inventory** → Transfers: Indiranagar's Surf transfer is in transit (Vikram receives it, or sign in as an Indiranagar manager). |
 | Super Admin, Phase 4 | **Product master**: review products retailers propose. **GST rates**: add a rate from a future date; the current one closes the day before. |
 | Shopper | "Shoppers" tab → mobile `98450 12345` → the code is shown on screen in development. |
 | New retailer | **Register your business** → "Fill with sample details" → verify the mobile with the on-screen code. |
@@ -101,6 +103,9 @@ API docs (OpenAPI) are at http://localhost:3000/docs.
 | Customer | `GET/PATCH /me` |
 | Products & GST | `GET /products/lookup?code=` (GTIN, GS1, scale label, SKU) · `GET /products/search?q=` · `POST /products` (409 `POSSIBLE_DUPLICATE` unless `confirmNew`) · `GET /tax-rates` · `GET /tax-rates/resolve?hsn=&on=` · admin: `GET /admin/products` · `PATCH /admin/products/:id` · `POST /admin/tax-rates` |
 | Catalogue & stock | `GET/POST /catalogue` · `GET/PATCH /catalogue/:id` · `POST /catalogue/:id/batches` (422 `DATE_WARNINGS` until acknowledged) · `PATCH /batches/:id/expiry` (reason, audit, outbox `batch.expiry_corrected`) · `GET /batches/expiring?withinDays=` · `GET /fefo?tenantProductId=&storeId=&qty=` · `GET /stock/movements` · `GET /stock/locations` |
+| Purchasing | `GET/POST /suppliers` · `PATCH /suppliers/:id` · `GET/POST /purchase-orders` · `GET/PATCH /purchase-orders/:id` · `POST /purchase-orders/:id/actions` (submit, approve, reject, cancel, close) · `GET/POST /goods-receipts` (against a PO or direct; 422 `DATE_WARNINGS`, 409 `OVER_RECEIPT`) · `GET /goods-receipts/:id` |
+| Stock operations | `GET /stock/on-hand` · `GET/POST /stock-adjustments` (reason codes, valued at batch cost) · `GET/POST /transfers` · `POST /transfers/:id/receive` · `GET/POST /counts` · `GET /counts/:id` · `PATCH /counts/:id/lines` · `POST /counts/:id/post` `/counts/:id/cancel` |
+| Alerts | `GET /alerts?status=open\|all&storeId=` · `POST /alerts/scan` · `POST /alerts/:id/acknowledge` · windows set by `PATCH /tenant/settings {alertWindows}` |
 
 All under `/api/v1`. Errors are RFC 9457 problem details with a stable `code` (e.g. `PLAN_LIMIT`, `TENANT_PENDING`).
 
@@ -111,8 +116,13 @@ All under `/api/v1`. Errors are RFC 9457 problem details with a stable `code` (e
 - Customer-side tables (household, consent) get their own row-level policies in Phase 8.
 - Managed Postgres (Neon/Supabase) needs the runtime role created with a password, and the owner role must be
   able to bypass RLS for the two `SECURITY DEFINER` functions. Covered in the Phase 11 deployment runbook.
-- The Vercel demo (smartexpiry-demo.vercel.app) is still the static Phase 2 preview: Phase 3 needs the API hosted.
-- Batches arrive as opening stock only. Purchase orders, goods receipts, adjustments, transfers, wastage and
-  expiry alerts are Phase 5; the POS sells against FEFO in Phase 6. The outbox is written but not yet relayed (worker, Phase 9).
+- The Vercel demo (smartexpiry-demo.vercel.app) runs Phase 4 until the Phase 5 migration is applied to Neon and both apps are redeployed (see `docs/deploy-demo.md`).
+- Alerts are scanned by a timer inside the API (`ALERT_SCAN_MINUTES`, default 15) and when the alerts list is
+  opened; the BullMQ worker takes this over in Phase 9, along with push, email and digest notifications for `alert.raised`.
+  The outbox is written but not yet relayed.
+- Purchase GST is computed tax-exclusive from the supplier's state; supplier invoices are not reconciled
+  against receipts, and there are no supplier returns or payments yet. The POS sells against FEFO in Phase 6.
+- A stock count lists the batches on hand at that location when it starts; a batch found that wasn't
+  expected can be added through the API (`PATCH /counts/:id/lines`) but not yet from the count screen.
 - Product images (`image_key`) and a bulk catalogue import come with the integration engine (Phase 7).
 - GST rates in the sample data are illustrative and must be validated by a chartered accountant before commercial use.

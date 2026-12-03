@@ -14,6 +14,7 @@ export const TEST_ENV = {
   JWT_SECRET: "test-secret-test-secret-test-secret-0123456789",
   OTP_DEV_ECHO: "true",
   RATE_LIMIT: "off",
+  ALERT_SCAN_MINUTES: "0",
   COOKIE_SECURE: "false",
 };
 Object.assign(process.env, TEST_ENV);

@@ -6,3 +6,4 @@ export * from "./auth.js";
 export * from "./plans.js";
 export * from "./barcode.js";
 export * from "./catalogue.js";
+export * from "./inventory.js";

@@ -9,8 +9,8 @@
 // - Money is integer paise. Tables and columns are snake_case in the database.
 
 generator client {
-  provider     = "prisma-client"
-  output       = "../src/generated"
+  provider            = "prisma-client"
+  output              = "../src/generated"
   moduleFormat        = "esm"
   importFileExtension = "js"
 }
@@ -64,6 +64,53 @@ enum MovementType {
   WASTAGE
 }
 
+enum PoStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  PARTIALLY_RECEIVED
+  RECEIVED
+  CANCELLED
+}
+
+enum AdjustmentKind {
+  ADJUSTMENT
+  WASTAGE
+  COUNT
+}
+
+enum AdjustmentReason {
+  EXPIRED
+  DAMAGED
+  PILFERAGE
+  COUNT_VARIANCE
+  FOUND
+  OTHER
+}
+
+enum TransferStatus {
+  DISPATCHED
+  RECEIVED
+}
+
+enum CountStatus {
+  OPEN
+  POSTED
+  CANCELLED
+}
+
+enum AlertType {
+  LOW_STOCK
+  NEAR_EXPIRY
+  EXPIRED_ON_HAND
+}
+
+enum AlertStatus {
+  OPEN
+  ACKNOWLEDGED
+  RESOLVED
+}
+
 enum UnitOfMeasure {
   PCS
   KG
@@ -101,19 +148,19 @@ model Tenant {
 }
 
 model Subscription {
-  id              String    @id @default(uuid(7)) @db.Uuid
-  tenantId        String    @unique @map("tenant_id") @db.Uuid
+  id               String    @id @default(uuid(7)) @db.Uuid
+  tenantId         String    @unique @map("tenant_id") @db.Uuid
   /// PILOT | CONNECT | RETAIL | ENTERPRISE
-  plan            String
-  storeLimit      Int       @map("store_limit")
-  userLimit       Int       @map("user_limit")
-  terminalLimit   Int       @default(2) @map("terminal_limit")
+  plan             String
+  storeLimit       Int       @map("store_limit")
+  userLimit        Int       @map("user_limit")
+  terminalLimit    Int       @default(2) @map("terminal_limit")
   /// Price per store per month in paise, excluding GST.
-  pricePaise      Int       @default(0) @map("price_paise")
-  trialEndsAt     DateTime? @map("trial_ends_at")
+  pricePaise       Int       @default(0) @map("price_paise")
+  trialEndsAt      DateTime? @map("trial_ends_at")
   currentPeriodEnd DateTime? @map("current_period_end")
-  createdAt       DateTime  @default(now()) @map("created_at")
-  updatedAt       DateTime  @updatedAt @map("updated_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
@@ -141,6 +188,13 @@ model Store {
   locations Location[]
   roles     UserRole[]
 
+  purchaseOrders PurchaseOrder[]
+  goodsReceipts  GoodsReceipt[]
+  adjustments    StockAdjustment[]
+  transfersOut   StockTransfer[]   @relation("TransferFromStore")
+  transfersIn    StockTransfer[]   @relation("TransferToStore")
+  counts         StockCount[]
+
   @@unique([tenantId, code])
   @@unique([tenantId, id])
   @@map("stores")
@@ -156,6 +210,12 @@ model Location {
 
   store Store        @relation(fields: [tenantId, storeId], references: [tenantId, id], onDelete: Cascade)
   stock StockLevel[]
+
+  goodsReceipts   GoodsReceipt[]
+  adjustmentLines StockAdjustmentLine[]
+  transfersFrom   StockTransfer[]       @relation("TransferFromLocation")
+  transfersTo     StockTransfer[]       @relation("TransferToLocation")
+  counts          StockCount[]
 
   @@unique([tenantId, id])
   @@index([tenantId, storeId])
@@ -327,8 +387,10 @@ model TenantProduct {
   createdAt      DateTime @default(now()) @map("created_at")
   updatedAt      DateTime @updatedAt @map("updated_at")
 
-  product Product @relation(fields: [productId], references: [id])
-  batches Batch[]
+  product  Product             @relation(fields: [productId], references: [id])
+  batches  Batch[]
+  poLines  PurchaseOrderLine[]
+  grnLines GoodsReceiptLine[]
 
   @@unique([tenantId, productId])
   @@unique([tenantId, sku])
@@ -351,8 +413,15 @@ model Batch {
   createdAt       DateTime  @default(now()) @map("created_at")
   createdBy       String?   @map("created_by") @db.Uuid
 
-  tenantProduct TenantProduct @relation(fields: [tenantId, tenantProductId], references: [tenantId, id])
+  tenantProduct TenantProduct         @relation(fields: [tenantId, tenantProductId], references: [tenantId, id])
   stock         StockLevel[]
+  /// FR-BAT-01: who supplied it (null for opening stock).
+  supplierId    String?               @map("supplier_id") @db.Uuid
+  supplier      Supplier?             @relation(fields: [tenantId, supplierId], references: [tenantId, id])
+  grnLines      GoodsReceiptLine[]
+  adjustLines   StockAdjustmentLine[]
+  transferLines StockTransferLine[]
+  countLines    StockCountLine[]
 
   // Unique (tenant, product, batch no, expiry) with NULLS NOT DISTINCT is added in SQL.
   @@unique([tenantId, id])
@@ -411,4 +480,289 @@ model Outbox {
 
   @@index([publishedAt])
   @@map("outbox")
+}
+
+// ======================================================================= Phase 5: inventory & purchasing
+
+/// Per-tenant document counters (PO/KRM/26-27/00001). Incremented with UPDATE ... RETURNING in the business transaction.
+model DocSequence {
+  tenantId String @map("tenant_id") @db.Uuid
+  key      String
+  next     Int    @default(1)
+
+  @@id([tenantId, key])
+  @@map("doc_sequences")
+}
+
+/// FR-INV-01
+model Supplier {
+  id               String   @id @default(uuid(7)) @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  name             String
+  gstin            String?  @db.VarChar(15)
+  /// GST state code; decides CGST+SGST or IGST on purchases.
+  stateCode        String?  @map("state_code") @db.Char(2)
+  contactName      String?  @map("contact_name")
+  phone            String?
+  email            String?
+  address          String?
+  paymentTermsDays Int      @default(0) @map("payment_terms_days")
+  isActive         Boolean  @default(true) @map("is_active")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  purchaseOrders PurchaseOrder[]
+  goodsReceipts  GoodsReceipt[]
+  batches        Batch[]
+
+  @@unique([tenantId, gstin])
+  @@unique([tenantId, id])
+  @@map("suppliers")
+}
+
+model PurchaseOrder {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  number       String
+  storeId      String    @map("store_id") @db.Uuid
+  supplierId   String    @map("supplier_id") @db.Uuid
+  status       PoStatus  @default(DRAFT)
+  expectedDate DateTime? @map("expected_date") @db.Date
+  notes        String?
+  taxablePaise Int       @default(0) @map("taxable_paise")
+  taxPaise     Int       @default(0) @map("tax_paise")
+  totalPaise   Int       @default(0) @map("total_paise")
+  createdBy    String    @map("created_by") @db.Uuid
+  submittedAt  DateTime? @map("submitted_at")
+  approvedBy   String?   @map("approved_by") @db.Uuid
+  approvedAt   DateTime? @map("approved_at")
+  closedReason String?   @map("closed_reason")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  store    Store               @relation(fields: [tenantId, storeId], references: [tenantId, id])
+  supplier Supplier            @relation(fields: [tenantId, supplierId], references: [tenantId, id])
+  lines    PurchaseOrderLine[]
+  receipts GoodsReceipt[]
+
+  @@unique([tenantId, number])
+  @@unique([tenantId, id])
+  @@index([tenantId, status])
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderLine {
+  id              String  @id @default(uuid(7)) @db.Uuid
+  tenantId        String  @map("tenant_id") @db.Uuid
+  poId            String  @map("po_id") @db.Uuid
+  tenantProductId String  @map("tenant_product_id") @db.Uuid
+  qty             Decimal @db.Decimal(12, 3)
+  receivedQty     Decimal @default(0) @map("received_qty") @db.Decimal(12, 3)
+  unitCostPaise   Int     @map("unit_cost_paise")
+  gstPct          Decimal @map("gst_pct") @db.Decimal(5, 2)
+
+  po            PurchaseOrder      @relation(fields: [tenantId, poId], references: [tenantId, id], onDelete: Cascade)
+  tenantProduct TenantProduct      @relation(fields: [tenantId, tenantProductId], references: [tenantId, id])
+  grnLines      GoodsReceiptLine[]
+
+  @@unique([poId, tenantProductId])
+  @@unique([tenantId, id])
+  @@map("purchase_order_lines")
+}
+
+/// Goods receipt note: against a PO or direct (FR-INV-01). Each line creates or tops up a batch (FR-BAT-01).
+model GoodsReceipt {
+  id                String    @id @default(uuid(7)) @db.Uuid
+  tenantId          String    @map("tenant_id") @db.Uuid
+  number            String
+  storeId           String    @map("store_id") @db.Uuid
+  locationId        String    @map("location_id") @db.Uuid
+  supplierId        String    @map("supplier_id") @db.Uuid
+  poId              String?   @map("po_id") @db.Uuid
+  supplierInvoiceNo String?   @map("supplier_invoice_no")
+  invoiceDate       DateTime? @map("invoice_date") @db.Date
+  taxablePaise      Int       @map("taxable_paise")
+  cgstPaise         Int       @map("cgst_paise")
+  sgstPaise         Int       @map("sgst_paise")
+  igstPaise         Int       @map("igst_paise")
+  totalPaise        Int       @map("total_paise")
+  notes             String?
+  createdBy         String    @map("created_by") @db.Uuid
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  store    Store              @relation(fields: [tenantId, storeId], references: [tenantId, id])
+  location Location           @relation(fields: [tenantId, locationId], references: [tenantId, id])
+  supplier Supplier           @relation(fields: [tenantId, supplierId], references: [tenantId, id])
+  po       PurchaseOrder?     @relation(fields: [tenantId, poId], references: [tenantId, id])
+  lines    GoodsReceiptLine[]
+
+  @@unique([tenantId, number])
+  @@unique([tenantId, id])
+  @@map("goods_receipts")
+}
+
+model GoodsReceiptLine {
+  id              String  @id @default(uuid(7)) @db.Uuid
+  tenantId        String  @map("tenant_id") @db.Uuid
+  grnId           String  @map("grn_id") @db.Uuid
+  poLineId        String? @map("po_line_id") @db.Uuid
+  tenantProductId String  @map("tenant_product_id") @db.Uuid
+  batchId         String  @map("batch_id") @db.Uuid
+  qty             Decimal @db.Decimal(12, 3)
+  unitCostPaise   Int     @map("unit_cost_paise")
+  gstPct          Decimal @map("gst_pct") @db.Decimal(5, 2)
+
+  grn           GoodsReceipt       @relation(fields: [tenantId, grnId], references: [tenantId, id])
+  poLine        PurchaseOrderLine? @relation(fields: [tenantId, poLineId], references: [tenantId, id])
+  tenantProduct TenantProduct      @relation(fields: [tenantId, tenantProductId], references: [tenantId, id])
+  batch         Batch              @relation(fields: [tenantId, batchId], references: [tenantId, id])
+
+  @@index([tenantId, grnId])
+  @@map("goods_receipt_lines")
+}
+
+/// Adjustments, wastage and posted counts (FR-INV-02), valued at batch cost.
+model StockAdjustment {
+  id         String           @id @default(uuid(7)) @db.Uuid
+  tenantId   String           @map("tenant_id") @db.Uuid
+  number     String
+  storeId    String           @map("store_id") @db.Uuid
+  kind       AdjustmentKind
+  reason     AdjustmentReason
+  note       String?
+  /// Signed: negative is stock written off.
+  valuePaise Int              @map("value_paise")
+  createdBy  String           @map("created_by") @db.Uuid
+  createdAt  DateTime         @default(now()) @map("created_at")
+
+  store Store                 @relation(fields: [tenantId, storeId], references: [tenantId, id])
+  lines StockAdjustmentLine[]
+
+  @@unique([tenantId, number])
+  @@unique([tenantId, id])
+  @@index([tenantId, createdAt])
+  @@map("stock_adjustments")
+}
+
+model StockAdjustmentLine {
+  id            String  @id @default(uuid(7)) @db.Uuid
+  tenantId      String  @map("tenant_id") @db.Uuid
+  adjustmentId  String  @map("adjustment_id") @db.Uuid
+  batchId       String  @map("batch_id") @db.Uuid
+  locationId    String  @map("location_id") @db.Uuid
+  qty           Decimal @db.Decimal(12, 3)
+  unitCostPaise Int     @map("unit_cost_paise")
+
+  adjustment StockAdjustment @relation(fields: [tenantId, adjustmentId], references: [tenantId, id])
+  batch      Batch           @relation(fields: [tenantId, batchId], references: [tenantId, id])
+  location   Location        @relation(fields: [tenantId, locationId], references: [tenantId, id])
+
+  @@index([tenantId, adjustmentId])
+  @@map("stock_adjustment_lines")
+}
+
+/// FR-INV-03: dispatch and receive steps; batch identity is preserved.
+model StockTransfer {
+  id             String         @id @default(uuid(7)) @db.Uuid
+  tenantId       String         @map("tenant_id") @db.Uuid
+  number         String
+  fromStoreId    String         @map("from_store_id") @db.Uuid
+  fromLocationId String         @map("from_location_id") @db.Uuid
+  toStoreId      String         @map("to_store_id") @db.Uuid
+  toLocationId   String         @map("to_location_id") @db.Uuid
+  status         TransferStatus @default(DISPATCHED)
+  note           String?
+  dispatchedBy   String         @map("dispatched_by") @db.Uuid
+  dispatchedAt   DateTime       @default(now()) @map("dispatched_at")
+  receivedBy     String?        @map("received_by") @db.Uuid
+  receivedAt     DateTime?      @map("received_at")
+
+  fromStore    Store               @relation("TransferFromStore", fields: [tenantId, fromStoreId], references: [tenantId, id])
+  toStore      Store               @relation("TransferToStore", fields: [tenantId, toStoreId], references: [tenantId, id])
+  fromLocation Location            @relation("TransferFromLocation", fields: [tenantId, fromLocationId], references: [tenantId, id])
+  toLocation   Location            @relation("TransferToLocation", fields: [tenantId, toLocationId], references: [tenantId, id])
+  lines        StockTransferLine[]
+
+  @@unique([tenantId, number])
+  @@unique([tenantId, id])
+  @@index([tenantId, status])
+  @@map("stock_transfers")
+}
+
+model StockTransferLine {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  transferId  String   @map("transfer_id") @db.Uuid
+  batchId     String   @map("batch_id") @db.Uuid
+  qty         Decimal  @db.Decimal(12, 3)
+  /// Set on receipt. Less than qty means loss in transit, written off with the receipt.
+  receivedQty Decimal? @map("received_qty") @db.Decimal(12, 3)
+
+  transfer StockTransfer @relation(fields: [tenantId, transferId], references: [tenantId, id])
+  batch    Batch         @relation(fields: [tenantId, batchId], references: [tenantId, id])
+
+  @@unique([transferId, batchId])
+  @@map("stock_transfer_lines")
+}
+
+/// FR-INV-04: count a location by batch; posting writes the variance as an adjustment.
+model StockCount {
+  id           String      @id @default(uuid(7)) @db.Uuid
+  tenantId     String      @map("tenant_id") @db.Uuid
+  number       String
+  storeId      String      @map("store_id") @db.Uuid
+  locationId   String      @map("location_id") @db.Uuid
+  status       CountStatus @default(OPEN)
+  note         String?
+  startedBy    String      @map("started_by") @db.Uuid
+  startedAt    DateTime    @default(now()) @map("started_at")
+  postedBy     String?     @map("posted_by") @db.Uuid
+  postedAt     DateTime?   @map("posted_at")
+  adjustmentId String?     @map("adjustment_id") @db.Uuid
+
+  store    Store            @relation(fields: [tenantId, storeId], references: [tenantId, id])
+  location Location         @relation(fields: [tenantId, locationId], references: [tenantId, id])
+  lines    StockCountLine[]
+
+  @@unique([tenantId, number])
+  @@unique([tenantId, id])
+  @@map("stock_counts")
+}
+
+model StockCountLine {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  countId     String   @map("count_id") @db.Uuid
+  batchId     String   @map("batch_id") @db.Uuid
+  /// System quantity when the count started.
+  expectedQty Decimal  @map("expected_qty") @db.Decimal(12, 3)
+  countedQty  Decimal? @map("counted_qty") @db.Decimal(12, 3)
+
+  count StockCount @relation(fields: [tenantId, countId], references: [tenantId, id])
+  batch Batch      @relation(fields: [tenantId, batchId], references: [tenantId, id])
+
+  @@unique([countId, batchId])
+  @@map("stock_count_lines")
+}
+
+/// FR-INV-05. One open alert per condition (unique key while not resolved, enforced in SQL).
+model Alert {
+  id              String      @id @default(uuid(7)) @db.Uuid
+  tenantId        String      @map("tenant_id") @db.Uuid
+  storeId         String?     @map("store_id") @db.Uuid
+  type            AlertType
+  /// e.g. NEAR_EXPIRY:<batch>:<store>:15
+  key             String
+  tenantProductId String?     @map("tenant_product_id") @db.Uuid
+  batchId         String?     @map("batch_id") @db.Uuid
+  title           String
+  detail          Json        @default("{}")
+  status          AlertStatus @default(OPEN)
+  createdAt       DateTime    @default(now()) @map("created_at")
+  acknowledgedBy  String?     @map("acknowledged_by") @db.Uuid
+  acknowledgedAt  DateTime?   @map("acknowledged_at")
+  resolvedAt      DateTime?   @map("resolved_at")
+
+  @@index([tenantId, status, createdAt])
+  @@map("alerts")
 }

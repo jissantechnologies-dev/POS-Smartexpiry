@@ -9,6 +9,7 @@ import { Logo } from "./ui";
 import { useAuth } from "@/auth/AuthContext";
 import type { Role } from "@/mocks/data";
 import { useStores } from "@/lib/queries";
+import { useAlerts } from "@/lib/inventory";
 
 export interface NavItem { to: string; label: string; icon: LucideIcon; end?: boolean; roles?: Role[] }
 export interface NavGroup { title?: string; items: NavItem[] }
@@ -30,6 +31,7 @@ export const ADMIN_NAV: NavGroup[] = [
 ];
 
 const MANAGERS: Role[] = ["RETAILER_ADMIN", "STORE_MANAGER"];
+const STOCK_ROLES: Role[] = ["RETAILER_ADMIN", "STORE_MANAGER", "INVENTORY_MANAGER"];
 export const RETAIL_NAV: NavGroup[] = [
   { items: [
     { to: "/retail", label: "Dashboard", icon: LayoutDashboard, end: true },
@@ -38,8 +40,9 @@ export const RETAIL_NAV: NavGroup[] = [
   { title: "Stock", items: [
     { to: "/retail/expiry", label: "Expiry watch", icon: CalendarClock, roles: ["RETAILER_ADMIN", "STORE_MANAGER", "INVENTORY_MANAGER", "CASHIER"] },
     { to: "/retail/products", label: "Products", icon: PackageSearch, roles: ["RETAILER_ADMIN", "STORE_MANAGER", "INVENTORY_MANAGER", "CASHIER"] },
-    { to: "/retail/inventory", label: "Inventory", icon: Boxes },
-    { to: "/retail/purchases", label: "Purchases", icon: Truck },
+    { to: "/retail/inventory", label: "Inventory", icon: Boxes, roles: STOCK_ROLES },
+    { to: "/retail/purchases", label: "Purchases", icon: Truck, roles: STOCK_ROLES },
+    { to: "/retail/alerts", label: "Alerts", icon: Bell, roles: STOCK_ROLES },
   ] },
   { title: "Sales", items: [
     { to: "/retail/invoices", label: "Invoices", icon: Receipt, roles: MANAGERS },
@@ -55,7 +58,9 @@ export const RETAIL_NAV: NavGroup[] = [
 ];
 
 export function AppShell({ nav, area }: { nav: NavGroup[]; area: "admin" | "retail" }) {
-  const { user, me, signOut, switchTenant } = useAuth();
+  const { user, me, signOut, switchTenant, can } = useAuth();
+  const alerts = useAlerts("open", area === "retail" && can("alerts.read"));
+  const unread = alerts.data?.counts.open ?? 0;
   const stores = useStores(area === "retail");
   const otherTenants = me?.kind === "staff" ? me.memberships.filter((m) => m.tenantId !== me.activeTenant?.id) : [];
   const leave = async () => { await signOut(); navigate("/login"); };
@@ -103,7 +108,7 @@ export function AppShell({ nav, area }: { nav: NavGroup[]; area: "admin" | "reta
           </div>
         ))}
       </nav>
-      <div className="border-t border-brand-800 px-5 py-3 text-[11px] text-brand-300">v0.4 · Phase 4 · dashboards show sample data</div>
+      <div className="border-t border-brand-800 px-5 py-3 text-[11px] text-brand-300">v0.5 · Phase 5 · dashboards show sample data</div>
     </div>
   );
 
@@ -129,10 +134,12 @@ export function AppShell({ nav, area }: { nav: NavGroup[]; area: "admin" | "reta
             </label>
           )}
           <div className="flex-1" />
-          <button className="relative btn-ghost px-2" aria-label="Notifications, 3 unread">
-            <Bell size={19} />
-            <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-soon" />
-          </button>
+          {area === "retail" && can("alerts.read") && (
+            <Link to="/retail/alerts" className="relative btn-ghost px-2" aria-label={unread ? `Alerts, ${unread} new` : "Alerts"}>
+              <Bell size={19} />
+              {unread > 0 && <span className="absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-soon px-1 text-center text-[10px] font-bold leading-4 text-white">{unread > 99 ? "99+" : unread}</span>}
+            </Link>
+          )}
           <div className="relative">
             <button className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-ink-100" onClick={() => setMenu((m) => !m)} aria-expanded={menu}>
               <span className="grid h-8 w-8 place-items-center rounded-full bg-brand-100 text-brand-800 text-sm font-bold">

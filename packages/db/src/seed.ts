@@ -9,13 +9,14 @@ import { pathToFileURL } from "node:url";
 import { hash } from "@node-rs/argon2";
 import { createPrismaClient, withContext, type Tx } from "./index.js";
 import { seedCatalogue } from "./seed-catalogue.js";
+import { seedInventory } from "./seed-inventory.js";
 import type { HostingTier, Offering, RoleCode, TenantStatus } from "./generated/client.js";
 
 export const DEMO_PASSWORD = "SmartExpiry@2026";
 const DAY = 86_400_000;
 
 /** GSTIN with a valid check character, from state code + PAN + entity number. */
-function gstin(state: string, pan: string, entity = "1"): string {
+export function gstin(state: string, pan: string, entity = "1"): string {
   const chars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
   const body = `${state}${pan}${entity}Z`;
   let sum = 0;
@@ -152,7 +153,7 @@ export async function seed(url: string, opts: { quiet?: boolean } = {}) {
 
   await withContext(prisma, { platform: true }, async (tx) => {
     // Children first. audit_logs is append-only for the API role; the owner may clear it in dev.
-    await tx.$executeRawUnsafe("TRUNCATE outbox, stock_movements, stock_levels, batches, tenant_products, products, tax_rates, audit_logs, refresh_tokens, user_roles, locations, stores, subscriptions, tenants, users, customers RESTART IDENTITY CASCADE");
+    await tx.$executeRawUnsafe("TRUNCATE alerts, stock_count_lines, stock_counts, stock_transfer_lines, stock_transfers, stock_adjustment_lines, stock_adjustments, goods_receipt_lines, goods_receipts, purchase_order_lines, purchase_orders, suppliers, doc_sequences, outbox, stock_movements, stock_levels, batches, tenant_products, products, tax_rates, audit_logs, refresh_tokens, user_roles, locations, stores, subscriptions, tenants, users, customers RESTART IDENTITY CASCADE");
 
     const superAdmin = await tx.user.create({
       data: { id: randomUUID(), name: "Ananya Rao", email: "ananya@smartexpiry.in", mobile: "+919800000001", passwordHash, mobileVerifiedAt: new Date(), emailVerifiedAt: new Date() },
@@ -161,6 +162,7 @@ export async function seed(url: string, opts: { quiet?: boolean } = {}) {
 
     for (const t of TENANTS) await seedTenant(tx, t, passwordHash, superAdmin.id);
     await seedCatalogue(tx, superAdmin.id);
+    await seedInventory(tx, gstin);
 
     await tx.customer.create({ data: { mobile: "+919845012345", name: "Priya Menon", mobileVerifiedAt: new Date() } });
   }, { timeout: 60_000 });

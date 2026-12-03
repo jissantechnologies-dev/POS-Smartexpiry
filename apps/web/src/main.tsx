@@ -16,6 +16,9 @@ import Retailers from "./pages/admin/Retailers";
 import MasterProducts from "./pages/admin/Products";
 import Products from "./pages/retail/Products";
 import Expiry from "./pages/retail/Expiry";
+import Purchases from "./pages/retail/Purchases";
+import Inventory from "./pages/retail/Inventory";
+import Alerts from "./pages/retail/Alerts";
 import RetailDashboard from "./pages/RetailDashboard";
 import { SettingsPage, StoresAndStaff, SubscriptionPage } from "./pages/retail/Business";
 import Pos from "./pages/Pos";
@@ -84,6 +87,9 @@ const router = createBrowserRouter([
       { path: "settings", element: <RequireRole roles={RETAIL_ROLES} permission="tenant.settings.manage"><SettingsPage /></RequireRole> },
       { path: "products", element: <RequireRole roles={RETAIL_ROLES} permission="catalogue.read"><Products /></RequireRole> },
       { path: "expiry", element: <RequireRole roles={RETAIL_ROLES} permission="stock.read"><Expiry /></RequireRole> },
+      { path: "inventory", element: <RequireRole roles={RETAIL_ROLES} permission="stock.adjust"><Inventory /></RequireRole> },
+      { path: "purchases", element: <RequireRole roles={RETAIL_ROLES} permission="goods.receive"><Purchases /></RequireRole> },
+      { path: "alerts", element: <RequireRole roles={RETAIL_ROLES} permission="alerts.read"><Alerts /></RequireRole> },
       { path: "*", element: <ComingSoon /> },
     ],
   },

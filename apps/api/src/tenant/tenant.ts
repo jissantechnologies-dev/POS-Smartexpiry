@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Body, Controller, Delete, Get, HttpCode, Injectable, Param, ParseUUIDPipe, Patch, Post, Query } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from "@nestjs/swagger";
 import { Type } from "class-transformer";
-import { IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min } from "class-validator";
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min } from "class-validator";
 import type { Prisma, Tx } from "@smartexpiry/db";
 import {
   GST_STATES, STAFF_ROLES, canGrant, isValidGstin, passwordProblem, storeScope, type StaffRole,
@@ -28,6 +28,8 @@ export class SettingsDto {
   @ApiPropertyOptional({ enum: ["OFF", "WARN", "STRICT"], description: "What happens when a cashier picks a later batch" }) @IsOptional() @IsIn(["OFF", "WARN", "STRICT"]) fefo?: string;
   @ApiPropertyOptional({ description: "Hours a terminal may bill offline" }) @IsOptional() @IsInt() @Min(1) @Max(72) offlineHours?: number;
   @ApiPropertyOptional({ description: "Default reminder lead time for customers, days" }) @IsOptional() @IsInt() @Min(0) @Max(14) reminderLeadDays?: number;
+  @ApiPropertyOptional({ type: [Number], example: [30, 15, 7], description: "Near-expiry alert windows in days (FR-INV-05)" })
+  @IsOptional() @IsArray() @ArrayMinSize(1) @ArrayMaxSize(4) @IsInt({ each: true }) @Min(1, { each: true }) @Max(180, { each: true }) alertWindows?: number[];
 }
 
 export class StoreCreateDto {
