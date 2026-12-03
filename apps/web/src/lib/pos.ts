@@ -69,7 +69,7 @@ export interface ShiftReport {
 }
 export interface ShiftRow { id: string; status: "OPEN" | "CLOSED"; store: { id: string; code: string }; terminal: string; cashier: string | null; openedAt: string; closedAt: string | null; bills: number; salesPaise: number; variancePaise: number | null }
 export interface SyncIssueRow { id: string; code: string; message: string; detail: Record<string, unknown>; createdAt: string; resolvedAt: string | null; resolution: string | null; sale: { id: string; invoiceNo: string; billedAt: string; offline: boolean; store: string } }
-export interface CustomerRow { mobile: string; visits: number; spentPaise: number; firstVisit: string; lastVisit: string; registered: boolean; name: string | null }
+export interface CustomerRow { mobile: string; visits: number; spentPaise: number; firstVisit: string; lastVisit: string; linked: boolean; linkedVia: "APP" | "POS_OTP" | "QR" | null; linkedAt: string | null; name: string | null }
 export interface ReturnResult { id: string; number: string; invoiceNo: string; totalPaise: number; roundOffPaise: number; approvedBy: string | null; wastage: { number: string; valuePaise: number } | null }
 
 /* ================================================================ pairing (this browser is a till) */
@@ -275,5 +275,9 @@ export const useSyncIssues = (status: "open" | "all") => useQuery({ queryKey: ["
 export const useResolveIssue = () => useInvalidating(({ id, resolution }: { id: string; resolution: string }) => post(`/pos/sync-issues/${id}/resolve`, { resolution }), ["pos", "issues"], ["sales"]);
 export const useSetPin = () => useMutation({ mutationFn: (v: { pin: string; password: string }) => api("/pos/pin", { method: "PUT", json: v }) });
 
-export const lookupCustomer = (mobile: string) => get<{ mobile: string; registered: boolean; name: string | null; visits: number; lastVisit: string | null }>(`/pos/customers/lookup?${qs({ mobile })}`);
+/** `linked`: the shopper agreed to link this shop's bills to their SmartExpiry household. Otherwise the till can't tell whether they use the app. */
+export const lookupCustomer = (mobile: string) => get<{ mobile: string; linked: boolean; name: string | null; visits: number; lastVisit: string | null }>(`/pos/customers/lookup?${qs({ mobile })}`);
+/** FR-POS-08 consent at the till: a code goes to the shopper, who reads it out if they agree. */
+export const sendConsentCode = (mobile: string) => post<{ sent: boolean; expiresInSec: number; devCode?: string }>("/pos/consents/code", { mobile });
+export const confirmConsent = (mobile: string, code: string, storeId?: string) => post<{ mobile: string; linked: boolean; name: string | null }>("/pos/consents", { mobile, code, storeId });
 export const fetchPublicBill = (token: string) => get<InvoiceDoc>(`/public/bills/${encodeURIComponent(token)}`);

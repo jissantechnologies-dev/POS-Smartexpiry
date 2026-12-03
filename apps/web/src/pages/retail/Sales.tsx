@@ -365,7 +365,7 @@ export function Customers() {
                 {rows.map((c) => (
                   <tr key={c.mobile}>
                     <td className="px-4 py-2.5 font-mono">{c.mobile}</td>
-                    <td className="px-4 py-2.5">{c.name ?? <span className="text-ink-500">—</span>} {c.registered && <Badge tone="good">On SmartExpiry</Badge>}</td>
+                    <td className="px-4 py-2.5">{c.name ?? <span className="text-ink-500">—</span>} {c.linked && <Badge tone="good">Linked to app</Badge>}</td>
                     <td className="px-4 py-2.5 text-right tabular">{c.visits}</td>
                     <td className="px-4 py-2.5 text-right tabular">{formatINR(c.spentPaise)}</td>
                     <td className="px-4 py-2.5">{fmtDay(c.firstVisit)}</td>

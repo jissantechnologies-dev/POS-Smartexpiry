@@ -21,7 +21,7 @@ import { currentRequest } from "../common/context.js";
 import { Public, RequirePermissions } from "../auth/decorators.js";
 import { StockLedger, emit, fieldError, loadTaxRates, num, tenantIdOrThrow, toDate } from "../catalogue/common.js";
 import { gstFor } from "../pos/terminals.js";
-import { allocateFefo, issue, istDay, type Issue } from "../pos/sales.js";
+import { allocateFefo, issue, istDay, linkToHousehold, type Issue } from "../pos/sales.js";
 import { IntegrationQueue } from "./queue.js";
 import { IntegrationSecrets, WebhooksService } from "./webhooks.js";
 import { SecretBox, sha256, signatureMatches } from "./secrets.js";
@@ -294,7 +294,7 @@ export class ImportsService {
 
   private async importBill(tx: Tx, imp: ImportRow): Promise<
     | { kind: "needs-mapping"; message: string }
-    | { kind: "done"; result: { saleId: string; invoiceNo: string; totalPaise: number; issues: { code: string; message: string }[]; warnings: string[] } }
+    | { kind: "done"; result: { saleId: string; invoiceNo: string; totalPaise: number; issues: { code: string; message: string }[]; warnings: string[]; householdItems: number } }
   > {
     const tenantId = imp.tenantId;
     const dto = plainToInstance(ImportDto, imp.payload as object);
@@ -407,7 +407,8 @@ export class ImportsService {
     if (issues.length) {
       await tx.syncIssue.createMany({ data: issues.map((i) => ({ tenantId, storeId: store.id, saleId: sale.id, code: i.code, message: i.message, detail: (i.detail ?? {}) as object })) });
     }
-    // Phase 8 turns this into household items, with the batch's verified expiry, once the customer consents.
+    // The customer's household gets the items, with the reported or batch expiry, if they've consented to this retailer.
+    const householdItems = customerMobile ? await linkToHousehold(tx, sale.id) : 0;
     await emit(tx, tenantId, "sale.completed", {
       saleId: sale.id, storeId: store.id, invoiceNo, source: "IMPORT", customerMobile, totalPaise: t.payable, billedAt: billedAt.toISOString(),
       lines: lines.map((x, i) => ({
@@ -415,7 +416,7 @@ export class ImportsService {
         batches: allocations.filter((a) => a.saleLineId === lineIds[i]).map((a) => ({ batchId: a.batchId, qty: a.qty })),
       })),
     });
-    return { kind: "done", result: { saleId: sale.id, invoiceNo, totalPaise: t.payable, issues: issues.map((i) => ({ code: i.code, message: i.message })), warnings } };
+    return { kind: "done", result: { saleId: sale.id, invoiceNo, totalPaise: t.payable, issues: issues.map((i) => ({ code: i.code, message: i.message })), warnings, householdItems } };
   }
 
   /* ---------------------------------------------------------------- monitor (portal) */

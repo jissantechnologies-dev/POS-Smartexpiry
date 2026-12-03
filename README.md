@@ -2,7 +2,7 @@
 
 Smart retail POS and grocery expiry management for Indian supermarkets, grocery shops and households.
 
-**Current phase:** 7 · Integration engine (signed bill import from an existing POS, idempotency, item matching and a mapping queue, retries and dead letters, signed webhooks, a monitor, and an integration kit for POS vendors).
+**Current phase:** 8 · Customer mobile app (Expo: OTP sign-in, barcode and GS1 scanning, pack dates read on the phone and always confirmed, household inventory by expiry and by fridge/freezer/pantry, use/discard/remove, family sharing, shop-by-shop consent with purchase history, monthly waste summary, DPDP export and erasure; bills link to the household from the till with the shopper's consent).
 Design reference: [docs/phase-1/smartexpiry-phase1.html](docs/phase-1/smartexpiry-phase1.html).
 
 ## Repository layout
@@ -14,6 +14,7 @@ apps/
                   purchasing, POS, integration engine (BullMQ workers run in-process for now).
   web/            React + Vite + Tailwind v4 PWA: retailer portal, till, integration monitor.
                   Dashboards still use sample data.
+  mobile/         Expo (SDK 58, Expo Router) customer app: households, scanning, pack-date reading, consent
 packages/
   db/             Prisma 7 schema, migrations (incl. row-level security), RLS context helper, dev seed
   shared/         Domain rules shared by web, API and mobile: money, GST, expiry/FEFO, reminders,
@@ -25,7 +26,7 @@ docs/integration-guide.md   For POS vendors: signing, payload, idempotency, webh
 examples/sample-connector/  Zero-dependency bill sender and webhook receiver
 ```
 
-Coming in later phases: `apps/worker` (BullMQ workers split out of the API), `apps/mobile` (Expo).
+Coming in later phases: `apps/worker` (BullMQ workers split out of the API, push and reminders).
 
 ## Run it
 
@@ -38,7 +39,13 @@ pnpm bootstrap      # starts Postgres + Redis, migrates, seeds
 pnpm dev            # API on :3000 (docs at /docs), web on http://localhost:5173
 pnpm test           # shared unit tests + API end-to-end suite (uses database smartexpiry_test)
 pnpm typecheck
+pnpm dev:app        # customer app: press w for the browser, or scan the QR code with a development build
 ```
+
+The app calls `http://localhost:3000/api/v1` (Android emulator: `10.0.2.2`). On a phone, set
+`EXPO_PUBLIC_API_URL=http://<your-PC's-LAN-IP>:3000/api/v1` before `pnpm dev:app`. Barcode scanning works in
+Expo Go; reading pack dates with the camera needs a development build (`npx expo run:android`) because ML Kit is
+a native module. Everywhere else the app asks you to type what's printed, and parses that the same way.
 
 Postgres listens on **5434** and Redis on **6380** to avoid clashing with other local projects.
 Use `127.0.0.1`, not `localhost`, in database URLs: Prisma's engine resolves `localhost` to IPv6 on Windows.
@@ -95,7 +102,9 @@ every one uses the password `SmartExpiry@2026`. Till PINs: Ravi `2580`, Lakshmi 
 | Manager, Phase 6 | **Invoices**: yesterday's 8 bills (one B2B, one offline with a price-change issue, one partly returned); reprint, or send the e-bill (the SMS link is in the API log; it opens at `/bill/…`). **Shifts**: yesterday's closed ₹50 short. **Tills**: rename or turn off. **Customers**: by mobile. Close a shift at the till with a cash count to see the variance. |
 | Super Admin, Phase 4 | **Product master**: review products retailers propose. **GST rates**: add a rate from a future date; the current one closes the day before. |
 | Retailer Admin, Phase 7 (karthik@annapoorna.in) | **POS integration**: the seeded *GoFrugal* connection has 6 bills; about two minutes after the API starts, 4 are imported, 1 waits for mapping (Aavin milk) and 1 has failed (Maggi qty 1.5). **Issue key** → copy the key and secret → run the sample connector (`examples/sample-connector`, see its README) with the receiver as the webhook. **Item mapping** → map Aavin milk → the waiting bills go through. **Bills received** → open the failed one → see why. **Invoices** shows imported bills with an *Imported* badge. |
-| Shopper | "Shoppers" tab → mobile `98450 12345` → the code is shown on screen in development. |
+| Customer app, Phase 8 | `pnpm dev:app` → **w**. Sign in as Priya `98450 12345` (the code is shown in development). **Kitchen**: items by expiry: expired bread, today, this week, ghee with no date ("Expiry needed"), and bills from FreshMart. Filter by Fridge/Freezer/Pantry; open spinach → **Used some** 0.1 kg; open ghee → **Add the date** → type `Mfd 01/2026 best before 12 months` → pick → **Use this date**. **Scan** → type `010890126215004017271231108B42` (a GS1 code: Amul milk, expiry and batch fill in). **Family**: Arjun is a member and Meera (`98450 12347`) has a pending invite: sign in as her to join, or cancel it and invite someone else. **Account** → Linked shops: stop linking Annapoorna (its bills leave Purchase history; items stay), link it again; monthly summary; **Your data** → download, delete with a code. Arjun `98450 12346` shares Priya's kitchen; Rahul `98450 98765` has his own. |
+| Till consent, Phase 8 | At the till (Ravi), enter mobile `98450 98765` (Rahul) → **Text them a code to link** → read the consent text → enter the code shown in development → **Link**. Bill him: the items appear in Rahul's app. **Invoices** and **Customers** show *Linked to app*. |
+| Shopper (web) | "Shoppers" tab → mobile `98450 12345` → the code is shown on screen in development. The full customer experience is the mobile app. |
 | New retailer | **Register your business** → "Fill with sample details" → verify the mobile with the on-screen code. |
 
 API docs (OpenAPI) are at http://localhost:3000/docs.
@@ -108,7 +117,8 @@ API docs (OpenAPI) are at http://localhost:3000/docs.
 | Registration | `POST /registrations` (UC-01, needs a REGISTER SMS code) |
 | Tenant | `GET /tenant` · `PATCH /tenant/settings` · `GET/POST /stores` · `PATCH /stores/:id` · `GET/POST /users` · `POST /users/:id/roles` · `DELETE /users/:id/roles/:roleId` · `GET /audit` |
 | Platform | `GET /admin/overview` `/admin/tenants` `/admin/tenants/:id` `/admin/audit` · `POST /admin/tenants/:id/status` · `PATCH /admin/tenants/:id/subscription` |
-| Customer | `GET/PATCH /me` |
+| Customer app (`X-Client: app` puts the refresh token in the body) | `GET/PATCH /me` · `GET /me/export` · `POST /me/erase/code` `/me/erase` · `GET/POST /me/households` · `PATCH /me/households/:id` · `POST /me/households/:id/default` `/:id/leave` · `PATCH /me/households/:id/me` (reminder settings) · `DELETE /me/households/:id/members/:customerId` · `POST/DELETE /me/households/:id/invites` · `GET /me/invites` · `POST /me/invites/:id/accept` `/decline` · `GET/POST /me/items` · `GET/PATCH /me/items/:id` · `POST /me/items/:id/use` `/discard` `/remove` `/restore` · `PUT /me/items/:id/expiry` · `GET /me/lookup?code=` · `GET /me/summary?month=` · `GET /me/retailers` · `POST/DELETE /me/retailers/:tenantId/consent` · `GET /me/purchases` · `GET /me/consents/log` |
+| Till consent | `POST /pos/consents/code` · `POST /pos/consents` (the shopper reads back the SMS code) |
 | Products & GST | `GET /products/lookup?code=` (GTIN, GS1, scale label, SKU) · `GET /products/search?q=` · `POST /products` (409 `POSSIBLE_DUPLICATE` unless `confirmNew`) · `GET /tax-rates` · `GET /tax-rates/resolve?hsn=&on=` · admin: `GET /admin/products` · `PATCH /admin/products/:id` · `POST /admin/tax-rates` |
 | Catalogue & stock | `GET/POST /catalogue` · `GET/PATCH /catalogue/:id` · `POST /catalogue/:id/batches` (422 `DATE_WARNINGS` until acknowledged) · `PATCH /batches/:id/expiry` (reason, audit, outbox `batch.expiry_corrected`) · `GET /batches/expiring?withinDays=` · `GET /fefo?tenantProductId=&storeId=&qty=` · `GET /stock/movements` · `GET /stock/locations` |
 | Purchasing | `GET/POST /suppliers` · `PATCH /suppliers/:id` · `GET/POST /purchase-orders` · `GET/PATCH /purchase-orders/:id` · `POST /purchase-orders/:id/actions` (submit, approve, reject, cancel, close) · `GET/POST /goods-receipts` (against a PO or direct; 422 `DATE_WARNINGS`, 409 `OVER_RECEIPT`) · `GET /goods-receipts/:id` |
@@ -124,21 +134,26 @@ All under `/api/v1`. Errors are RFC 9457 problem details with a stable `code` (e
 
 ## Known limits of this phase
 
-- Imported bills create sales only. Returns and edits stay in the source POS (an imported sale can't be returned here), and linking an imported customer to their household app waits for Phase 8.
+- Imported bills create sales only. Returns and edits stay in the source POS (an imported sale can't be returned here). Imported bills for a consenting shopper link to their household like till bills.
+- The app stores reminder settings, but reminders and push notifications are sent from Phase 9 (worker, FCM, SMS provider). Invite texts use the console SMS adapter.
+- Receipt photos read on the server (FR-INT-07, a *Should*) are deferred; pack dates are read on the phone.
+- Reading pack dates with the camera needs a development build (ML Kit); Expo Go and the web preview type the date instead.
+- App screens are in English; the language setting is stored for messages and reminders. Translations come later.
+- A return at the till doesn't reduce the shopper's household items; they mark them used or removed in the app.
+- The app's web preview keeps the refresh token in localStorage; on phones it's in the keychain/keystore.
 - Connection secrets are sealed with a key derived from `JWT_SECRET`; changing `JWT_SECRET` means rotating every connection's key. Seeded connections have no key until one is issued.
 - The webhook address check resolves DNS when sending, so a host that changes its answer between check and connect (DNS rebinding) isn't fully excluded; outbound egress filtering closes this in production.
 - Integration workers (BullMQ) run inside the API process; a separate worker service comes with Phase 9. A sweeper re-queues anything the queue lost, so Redis can be emptied without losing bills. On Upstash's free plan BullMQ's polling uses part of the daily command allowance.
-- Linking a till customer to their household app waits for the consent flow in Phase 8; the till only looks customers up by mobile.
 - Sale and sync calls use the cashier's session, not the till's device token; the invoice number must still come from that till's reserved block.
 - The till downloads the whole store catalogue on each refresh rather than changes since the last one; fine for a few thousand items.
 - E-bill SMS uses the console adapter; the link appears in the API log.
 - PIN sign-in, opening and closing a shift, and returns need the network; billing and printing do not.
 - Email verification and staff invite emails need the SMTP adapter (Phase 9). New staff get a temporary password from their admin.
 - SMS uses a console adapter; a DLT-registered Indian SMS provider is wired in Phase 9.
-- Customer-side tables (household, consent) get their own row-level policies in Phase 8.
+- Customer-side tables (households, items, consents) have their own row-level policies keyed on `app.customer_id`; work that crosses between a shop and a shopper goes through narrow `SECURITY DEFINER` functions. A shop sees a shopper's name only after they consented to that shop.
 - Managed Postgres (Neon/Supabase) needs the runtime role created with a password, and the owner role must be
   able to bypass RLS for the two `SECURITY DEFINER` functions. Covered in the Phase 11 deployment runbook.
-- The Vercel demo (smartexpiry-demo.vercel.app) runs Phase 6 until the Phase 7 migration is applied to Neon and both apps are redeployed (see `docs/deploy-demo.md`). No new environment variables are needed; the queue uses `REDIS_URL`.
+- The Vercel demo (smartexpiry-demo.vercel.app) runs Phase 7 until the Phase 8 migration is applied to Neon and the API and web are redeployed (see `docs/deploy-demo.md`). The mobile app isn't hosted; point a local `pnpm dev:app` at the demo API with `EXPO_PUBLIC_API_URL` (and add its origin to `WEB_ORIGIN` for the web preview).
 - Alerts are scanned by a timer inside the API (`ALERT_SCAN_MINUTES`, default 15) and when the alerts list is
   opened; the BullMQ worker takes this over in Phase 9, along with push, email and digest notifications for `alert.raised`.
   The outbox is written but not yet relayed.

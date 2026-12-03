@@ -40,7 +40,8 @@ export class DbService implements OnModuleInit, OnModuleDestroy {
   tx<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
     const p = currentRequest()?.principal;
     const ctx: DbContext =
-      p?.kind === "staff" ? { tenantId: p.tenantId, userId: p.userId, platform: p.platform } : {};
+      p?.kind === "staff" ? { tenantId: p.tenantId, userId: p.userId, platform: p.platform }
+        : p?.kind === "customer" ? { customerId: p.customerId } : {};
     return withContext(this.prisma, ctx, fn);
   }
 
@@ -49,7 +50,7 @@ export class DbService implements OnModuleInit, OnModuleDestroy {
     return withContext(this.prisma, ctx, fn);
   }
 
-  /** Non-tenant tables only (customers, refresh tokens). RLS context is empty. */
+  /** Tables outside tenant and household scope (refresh tokens). RLS context is empty. */
   global<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
     return withContext(this.prisma, {}, fn);
   }

@@ -147,6 +147,64 @@ describe("in the database, as the runtime role", () => {
     await expect(withContext(db, { tenantId: annaTenantId }, (tx) => tx.importedTransaction.updateMany({ data: { payload: {} } }))).rejects.toThrow(/permission denied/);
   });
 
+  it("keeps households private to their members, and out of every retailer's sight (Phase 8)", async () => {
+    const owner = createPrismaClient(TEST_ENV.DATABASE_URL);
+    const ids = await owner.$queryRaw<{ mobile: string; id: string; household: string }[]>`
+      SELECT mobile, id, default_household_id AS household FROM customers WHERE mobile IN ('+919845012345', '+919845098765')`;
+    await owner.$disconnect();
+    const priya = ids.find((r) => r.mobile === "+919845012345")!;
+    const rahul = ids.find((r) => r.mobile === "+919845098765")!;
+
+    const seen = (ctx: Parameters<typeof withContext>[1]) => withContext(db, ctx, async (tx) => ({
+      households: [...new Set((await tx.householdItem.findMany()).map((i) => i.householdId))],
+      customers: (await tx.customer.findMany()).map((c) => c.mobile).sort(),
+    }));
+    expect(await seen({})).toEqual({ households: [], customers: [] });
+    expect((await seen({ customerId: rahul.id })).households).toEqual([rahul.household]);
+    expect((await seen({ customerId: priya.id })).households).toEqual([priya.household]);
+    // Priya sees herself and Arjun (household); Rahul only himself.
+    expect((await seen({ customerId: rahul.id })).customers).toEqual(["+919845098765"]);
+    // A retailer sees no household rows, and only the shoppers who consented to it.
+    expect(await seen({ tenantId: freshTenantId })).toEqual({ households: [], customers: ["+919845012345"] });
+    expect(await seen({ tenantId: annaTenantId })).toEqual({ households: [], customers: ["+919845012345"] });
+    const kochi = (await sa.get("/admin/tenants?limit=100")).body.items.find((t: any) => t.legalName.startsWith("Kochi")).id;
+    expect((await seen({ tenantId: kochi })).customers).toEqual([]);
+
+    // Writing into someone else's household fails, and so does rewriting your own number.
+    await expect(withContext(db, { customerId: rahul.id }, (tx) => tx.householdItem.create({
+      data: { householdId: priya.household, name: "Sneaky", qty: 1, purchasedAt: new Date() },
+    }))).rejects.toThrow(/row-level security/);
+    await expect(withContext(db, { customerId: rahul.id }, (tx) => tx.customer.update({ where: { id: rahul.id }, data: { mobile: "+919845000000" } })))
+      .rejects.toThrow(/permission denied/);
+    await expect(withContext(db, { customerId: rahul.id }, (tx) => tx.customer.update({ where: { id: rahul.id }, data: { defaultHouseholdId: priya.household } })))
+      .rejects.toThrow(/row-level security/);
+  });
+
+  it("lets consent be given only by the shopper, or at a till with a code (Phase 8)", async () => {
+    const owner = createPrismaClient(TEST_ENV.DATABASE_URL);
+    const [r] = await owner.$queryRaw<{ id: string }[]>`SELECT id FROM customers WHERE mobile = '+919845098765'`;
+    await owner.$disconnect();
+    // A retailer can't record an in-app consent on the shopper's behalf...
+    await expect(withContext(db, { tenantId: annaTenantId }, (tx) => tx.retailerConsent.create({ data: { customerId: r!.id, tenantId: annaTenantId, channel: "APP" } })))
+      .rejects.toThrow(/row-level security/);
+    // ...nor a shopper a consent for a shop as if it were taken at its till.
+    await expect(withContext(db, { customerId: r!.id }, (tx) => tx.retailerConsent.create({ data: { customerId: r!.id, tenantId: annaTenantId, channel: "POS_OTP" } })))
+      .rejects.toThrow(/row-level security/);
+    // The consent log is append-only.
+    await expect(withContext(db, { tenantId: annaTenantId }, (tx) => tx.consentEvent.deleteMany({}))).rejects.toThrow(/permission denied/);
+    // The internal linking function isn't callable by the runtime role at all.
+    await expect(withContext(db, { tenantId: annaTenantId }, (tx) => tx.$queryRaw`SELECT app_link_sale(gen_random_uuid(), ${r!.id}::uuid, false)`))
+      .rejects.toThrow(/permission denied/);
+  });
+
+  it("forces row-level security on the household tables too", async () => {
+    const open = await db.$queryRaw<{ table: string }[]>`
+      SELECT relname AS table FROM pg_class WHERE relname IN ('customers', 'households', 'household_members', 'household_invites',
+        'household_items', 'item_events', 'expiry_changes', 'retailer_consents', 'consent_events')
+        AND NOT (relrowsecurity AND relforcerowsecurity)`;
+    expect(open).toEqual([]);
+  });
+
   it("doesn't leak context between pooled transactions", async () => {
     await withContext(db, { tenantId: annaTenantId }, (tx) => tx.store.count());
     const after = await withContext(db, {}, (tx) => tx.store.count());

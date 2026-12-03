@@ -249,12 +249,12 @@ export class TerminalsService {
     if (!mobile) throw fieldError("mobile", "Enter a valid 10-digit Indian mobile number.");
     const stores = scopedStores("pos.bill");
     return this.db.tx(async (tx) => {
+      // Visible only if they've consented to this retailer: a till can't learn who else uses SmartExpiry.
       const customer = await tx.customer.findUnique({ where: { mobile }, select: { name: true } });
       const agg = await tx.sale.aggregate({
         where: { customerMobile: mobile, ...(stores ? { storeId: { in: stores } } : {}) }, _count: true, _max: { billedAt: true },
       });
-      // Consent to link purchases to the household arrives with the customer app (Phase 8).
-      return { mobile, registered: !!customer, name: customer?.name ?? null, visits: agg._count, lastVisit: agg._max.billedAt };
+      return { mobile, linked: !!customer, name: customer?.name ?? null, visits: agg._count, lastVisit: agg._max.billedAt };
     });
   }
 

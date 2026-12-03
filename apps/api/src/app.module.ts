@@ -18,7 +18,10 @@ import { TokensService } from "./auth/tokens.service.js";
 import { RegistrationController, RegistrationService } from "./registration/registration.js";
 import { PlatformController, PlatformService } from "./platform/platform.js";
 import { TenantController, TenantService } from "./tenant/tenant.js";
-import { CustomerController } from "./customer/customer.js";
+import { CustomerController, CustomerService } from "./customer/customer.js";
+import { HouseholdsController, HouseholdsService } from "./customer/households.js";
+import { ItemsController, ItemsService } from "./customer/items.js";
+import { ConsentsController, ConsentsService, TillConsentController, TillConsentService } from "./customer/consents.js";
 import { ProductsController, ProductsService } from "./catalogue/products.js";
 import { CatalogueController, CatalogueService } from "./catalogue/catalogue.js";
 import { StockLedger } from "./catalogue/common.js";
@@ -44,7 +47,7 @@ class HealthController {
       this.db.prisma.$queryRaw`SELECT 1`.then(() => "ok").catch(() => "down"),
       this.redis.client.ping().then(() => "ok").catch(() => "down"),
     ]);
-    return { status: db === "ok" && redis === "ok" ? "ok" : "degraded", db, redis, version: "0.7.0" };
+    return { status: db === "ok" && redis === "ok" ? "ok" : "degraded", db, redis, version: "0.8.0" };
   }
 }
 
@@ -60,7 +63,8 @@ export class AppModule implements NestModule {
       imports: [ThrottlerModule.forRoot({ throttlers: [{ name: "default", ttl: 60_000, limit: 120 }], skipIf: () => !config.rateLimit })],
       controllers: [HealthController, AuthController, RegistrationController, PlatformController, TenantController, CustomerController, ProductsController, CatalogueController,
         PurchasingController, StockOpsController, AlertsController, TerminalsController, SalesController, PosOpsController,
-        IntegrationApiController, IntegrationMonitorController, ConnectionsController],
+        IntegrationApiController, IntegrationMonitorController, ConnectionsController,
+        HouseholdsController, ItemsController, ConsentsController, TillConsentController],
       providers: [
         { provide: CONFIG, useValue: config },
         DbService, RedisService, PasswordService, AuditService,
@@ -69,6 +73,7 @@ export class AppModule implements NestModule {
         ProductsService, CatalogueService, StockLedger, PurchasingService, StockOpsService, AlertsService,
         TerminalsService, SalesService, ReturnsService, ShiftsService, SyncIssuesService,
         IntegrationQueue, IntegrationSecrets, WebhooksService, InboundAuthService, ImportsService, ConnectionsService,
+        CustomerService, HouseholdsService, ItemsService, ConsentsService, TillConsentService,
         // Order matters: rate limit first, then authentication and authorisation.
         { provide: APP_GUARD, useClass: ThrottlerGuard },
         { provide: APP_GUARD, useClass: AuthGuard },

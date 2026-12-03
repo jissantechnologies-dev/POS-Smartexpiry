@@ -24,6 +24,8 @@ export interface Harness {
   app: INestApplication;
   http: () => ReturnType<typeof request>;
   login(login: string, password?: string): Promise<Session>;
+  /** Customer sign-in from the app (OTP with the dev echo, X-Client: app). */
+  shopper(mobile: string, name?: string): Promise<Session & { refreshToken: string }>;
   close(): Promise<void>;
 }
 
@@ -34,6 +36,7 @@ export interface Session {
   get(path: string): request.Test;
   post(path: string, body?: object): request.Test;
   patch(path: string, body?: object): request.Test;
+  put(path: string, body?: object): request.Test;
   del(path: string): request.Test;
 }
 
@@ -58,6 +61,7 @@ export async function startHarness(): Promise<Harness> {
       get: (p) => auth(request(server).get(`/api/v1${p}`)),
       post: (p, b) => auth(request(server).post(`/api/v1${p}`)).send(b ?? {}),
       patch: (p, b) => auth(request(server).patch(`/api/v1${p}`)).send(b ?? {}),
+      put: (p, b) => auth(request(server).put(`/api/v1${p}`)).send(b ?? {}),
       del: (p) => auth(request(server).delete(`/api/v1${p}`)),
     };
   };
@@ -69,6 +73,13 @@ export async function startHarness(): Promise<Harness> {
       const res = await request(server).post("/api/v1/auth/login").send({ login, password });
       if (res.status !== 200) throw new Error(`login ${login} -> ${res.status} ${JSON.stringify(res.body)}`);
       return session(res.body.accessToken, refreshCookie(res), res.body.me);
+    },
+    async shopper(mobile, name) {
+      const otp = await request(server).post("/api/v1/auth/otp").send({ mobile, purpose: "CUSTOMER_LOGIN" });
+      if (otp.status !== 200) throw new Error(`otp ${mobile} -> ${otp.status} ${JSON.stringify(otp.body)}`);
+      const res = await request(server).post("/api/v1/auth/customer/verify").set("x-client", "app").send({ mobile, code: otp.body.devCode, name });
+      if (res.status !== 200) throw new Error(`verify ${mobile} -> ${res.status} ${JSON.stringify(res.body)}`);
+      return { ...session(res.body.accessToken, "", res.body.me), refreshToken: res.body.refreshToken };
     },
     async close() {
       await app.close();

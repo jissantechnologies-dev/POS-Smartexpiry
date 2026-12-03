@@ -92,8 +92,11 @@ export class AuthService {
   /** Profile for the signed-in principal, shaped for the web app. */
   async me(principal: Principal) {
     if (principal.kind === "customer") {
-      const c = await this.db.global((tx) => tx.customer.findUniqueOrThrow({ where: { id: principal.customerId } }));
-      return { kind: "customer" as const, customer: { id: c.id, mobile: c.mobile, name: c.name, locale: c.locale }, home: "/customer" };
+      const c = await this.db.as({ customerId: principal.customerId }, (tx) => tx.customer.findUniqueOrThrow({ where: { id: principal.customerId } }));
+      return {
+        kind: "customer" as const, home: "/customer",
+        customer: { id: c.id, mobile: c.mobile, name: c.name, locale: c.locale, householdId: c.defaultHouseholdId },
+      };
     }
     const [user, memberships] = await Promise.all([
       this.db.as({ userId: principal.userId }, (tx) =>
@@ -147,13 +150,8 @@ export class AuthService {
   async customerVerify(mobileInput: string, code: string, name?: string): Promise<IssuedSession> {
     const mobile = mobileOrThrow(mobileInput);
     await this.otp.verify("CUSTOMER_LOGIN", mobile, code);
-    const customer = await this.db.global((tx) =>
-      tx.customer.upsert({
-        where: { mobile },
-        create: { mobile, name: name?.trim() || null, mobileVerifiedAt: new Date() },
-        update: {},
-      }),
-    );
-    return this.tokens.issue("CUSTOMER", customer.id, null);
+    // Creates the customer and their first household on first sign-in (SECURITY DEFINER: customers has no INSERT policy).
+    const [row] = await this.db.prisma.$queryRaw<{ id: string }[]>`SELECT customer_upsert(${mobile}, ${name?.trim() || null}::text) AS id`;
+    return this.tokens.issue("CUSTOMER", row!.id, null);
   }
 }

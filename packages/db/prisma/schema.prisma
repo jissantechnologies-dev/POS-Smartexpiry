@@ -1,7 +1,8 @@
 // SmartExpiry database schema.
 // Phase 3: tenancy, identity, sessions, customers and audit.
 // Phase 4: product master, GST rates, tenant catalogue, batches, stock ledger, outbox.
-// Purchasing, sales and reminder tables arrive in Phases 5-9 (see docs/phase-1).
+// Phase 5-7: purchasing, POS, integration engine. Phase 8: households, consent.
+// Reminder tables arrive in Phase 9 (see docs/phase-1).
 //
 // Conventions
 // - Every tenant-scoped table has tenant_id as the first column of its indexes and is
@@ -191,8 +192,8 @@ model Store {
   purchaseOrders PurchaseOrder[]
   goodsReceipts  GoodsReceipt[]
   adjustments    StockAdjustment[]
-  transfersOut   StockTransfer[]   @relation("TransferFromStore")
-  transfersIn    StockTransfer[]   @relation("TransferToStore")
+  transfersOut   StockTransfer[]         @relation("TransferFromStore")
+  transfersIn    StockTransfer[]         @relation("TransferToStore")
   counts         StockCount[]
   terminals      Terminal[]
   shifts         Shift[]
@@ -295,13 +296,20 @@ model RefreshToken {
 // ---------------------------------------------------------------- consumer side
 
 /// Platform-level identity, not a tenant user (Phase 1, section 3).
+/// A shopper: a platform identity, not a tenant user (Phase 1 §6). Row-level security from Phase 8:
+/// visible to themselves, their household, the platform, and retailers they've consented to.
 model Customer {
-  id               String   @id @default(uuid(7)) @db.Uuid
-  mobile           String   @unique @db.VarChar(13)
-  name             String?
-  locale           String   @default("en-IN")
-  mobileVerifiedAt DateTime @map("mobile_verified_at")
-  createdAt        DateTime @default(now()) @map("created_at")
+  id                 String   @id @default(uuid(7)) @db.Uuid
+  mobile             String   @unique @db.VarChar(13)
+  name               String?
+  locale             String   @default("en-IN")
+  mobileVerifiedAt   DateTime @map("mobile_verified_at")
+  createdAt          DateTime @default(now()) @map("created_at")
+  /// The household that purchases are linked to and the app opens on.
+  defaultHouseholdId String?  @map("default_household_id") @db.Uuid
+
+  memberships HouseholdMember[]
+  consents    RetailerConsent[]
 
   @@map("customers")
 }
@@ -393,11 +401,11 @@ model TenantProduct {
   createdAt      DateTime @default(now()) @map("created_at")
   updatedAt      DateTime @updatedAt @map("updated_at")
 
-  product   Product             @relation(fields: [productId], references: [id])
-  batches   Batch[]
-  poLines   PurchaseOrderLine[]
-  grnLines  GoodsReceiptLine[]
-  saleLines SaleLine[]
+  product      Product             @relation(fields: [productId], references: [id])
+  batches      Batch[]
+  poLines      PurchaseOrderLine[]
+  grnLines     GoodsReceiptLine[]
+  saleLines    SaleLine[]
   itemMappings ItemMapping[]
 
   @@unique([tenantId, productId])
@@ -914,24 +922,24 @@ model Sale {
 }
 
 model SaleLine {
-  id              String  @id @default(uuid(7)) @db.Uuid
-  tenantId        String  @map("tenant_id") @db.Uuid
-  saleId          String  @map("sale_id") @db.Uuid
-  lineNo          Int     @map("line_no")
-  tenantProductId String  @map("tenant_product_id") @db.Uuid
-  qty             Decimal @db.Decimal(12, 3)
-  mrpPaise        Int?    @map("mrp_paise")
-  unitPaise       Int     @map("unit_paise")
+  id              String    @id @default(uuid(7)) @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  saleId          String    @map("sale_id") @db.Uuid
+  lineNo          Int       @map("line_no")
+  tenantProductId String    @map("tenant_product_id") @db.Uuid
+  qty             Decimal   @db.Decimal(12, 3)
+  mrpPaise        Int?      @map("mrp_paise")
+  unitPaise       Int       @map("unit_paise")
   /// Line discount plus its share of any bill discount.
-  discountPaise   Int     @default(0) @map("discount_paise")
-  gstPct          Decimal @map("gst_pct") @db.Decimal(5, 2)
-  hsnCode         String? @map("hsn_code") @db.VarChar(8)
-  taxablePaise    Int     @map("taxable_paise")
-  cgstPaise       Int     @map("cgst_paise")
-  sgstPaise       Int     @map("sgst_paise")
-  igstPaise       Int     @map("igst_paise")
-  totalPaise      Int     @map("total_paise")
-  returnedQty     Decimal @default(0) @map("returned_qty") @db.Decimal(12, 3)
+  discountPaise   Int       @default(0) @map("discount_paise")
+  gstPct          Decimal   @map("gst_pct") @db.Decimal(5, 2)
+  hsnCode         String?   @map("hsn_code") @db.VarChar(8)
+  taxablePaise    Int       @map("taxable_paise")
+  cgstPaise       Int       @map("cgst_paise")
+  sgstPaise       Int       @map("sgst_paise")
+  igstPaise       Int       @map("igst_paise")
+  totalPaise      Int       @map("total_paise")
+  returnedQty     Decimal   @default(0) @map("returned_qty") @db.Decimal(12, 3)
   /// Batch and expiry as an external POS reported them (imports); feeds household reminders in Phase 8.
   reportedBatchNo String?   @map("reported_batch_no") @db.VarChar(40)
   reportedExpiry  DateTime? @map("reported_expiry") @db.Date
@@ -1187,4 +1195,215 @@ model WebhookDelivery {
   @@index([tenantId, createdAt])
   @@index([status, nextAttemptAt])
   @@map("webhook_deliveries")
+}
+
+// ---------------------------------------------------------------- customer side (Phase 8)
+// Not tenant data: rows belong to a household, and row-level security shows them to its members
+// (app.customer_id). Retailer data reaches a household only through consented purchases.
+
+enum ExpirySource {
+  RETAILER_BATCH
+  POS_IMPORT
+  GS1
+  OCR_CONFIRMED
+  MANUAL
+}
+
+enum ItemStatus {
+  ACTIVE
+  CONSUMED
+  DISCARDED
+  REMOVED
+}
+
+enum StorageArea {
+  FRIDGE
+  FREEZER
+  PANTRY
+  OTHER
+}
+
+enum ConsentChannel {
+  APP
+  POS_OTP
+  QR
+}
+
+enum InviteStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  CANCELLED
+}
+
+model Household {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  name      String   @db.VarChar(60)
+  ownerId   String   @map("owner_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+
+  members HouseholdMember[]
+  invites HouseholdInvite[]
+  items   HouseholdItem[]
+
+  @@map("households")
+}
+
+/// FR-APP-06: a member's own reminder settings, read by the reminder engine (Phase 9).
+model HouseholdMember {
+  householdId String   @map("household_id") @db.Uuid
+  customerId  String   @map("customer_id") @db.Uuid
+  /// OWNER or MEMBER
+  role        String   @default("MEMBER") @db.VarChar(10)
+  joinedAt    DateTime @default(now()) @map("joined_at")
+  remindDays  Int[]    @default([3, 1]) @map("remind_days")
+  notifyPush  Boolean  @default(true) @map("notify_push")
+  dailyDigest Boolean  @default(false) @map("daily_digest")
+
+  household Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  customer  Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@id([householdId, customerId])
+  @@index([customerId])
+  @@map("household_members")
+}
+
+/// UC-10: invite family by mobile; the invitee accepts in the app.
+model HouseholdInvite {
+  id            String       @id @default(uuid(7)) @db.Uuid
+  householdId   String       @map("household_id") @db.Uuid
+  mobile        String       @db.VarChar(13)
+  /// What the inviter calls the person.
+  name          String?      @db.VarChar(80)
+  /// Snapshots, so the invitee can see what they're joining before they're a member.
+  householdName String       @map("household_name") @db.VarChar(60)
+  inviterName   String?      @map("inviter_name") @db.VarChar(80)
+  invitedBy     String?      @map("invited_by") @db.Uuid
+  status        InviteStatus @default(PENDING)
+  createdAt     DateTime     @default(now()) @map("created_at")
+  expiresAt     DateTime     @map("expires_at")
+  respondedAt   DateTime?    @map("responded_at")
+
+  household Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+
+  // One pending invite per household and number: partial unique index in SQL.
+  @@index([mobile, status])
+  @@map("household_invites")
+}
+
+/// FR-APP-07 / UC-11: purpose-specific consent for one retailer (DPDP Act 2023).
+model RetailerConsent {
+  id         String         @id @default(uuid(7)) @db.Uuid
+  customerId String         @map("customer_id") @db.Uuid
+  tenantId   String         @map("tenant_id") @db.Uuid
+  purpose    String         @default("PURCHASE_LINKING") @db.VarChar(40)
+  channel    ConsentChannel
+  /// Staff member who took a till consent (POS_OTP).
+  grantedBy  String?        @map("granted_by") @db.Uuid
+  storeId    String?        @map("store_id") @db.Uuid
+  grantedAt  DateTime       @default(now()) @map("granted_at")
+  revokedAt  DateTime?      @map("revoked_at")
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@unique([customerId, tenantId])
+  @@index([tenantId, revokedAt])
+  @@map("retailer_consents")
+}
+
+/// Append-only consent log. Keeps a hash of the mobile so it survives account erasure.
+model ConsentEvent {
+  id         String          @id @default(uuid(7)) @db.Uuid
+  customerId String?         @map("customer_id") @db.Uuid
+  mobileHash String          @map("mobile_hash") @db.Char(64)
+  tenantId   String          @map("tenant_id") @db.Uuid
+  /// GRANTED, REVOKED or ERASED
+  action     String          @db.VarChar(10)
+  channel    ConsentChannel?
+  /// CUSTOMER, STAFF or SYSTEM
+  actorType  String          @map("actor_type") @db.VarChar(10)
+  actorId    String?         @map("actor_id") @db.Uuid
+  at         DateTime        @default(now())
+
+  @@index([tenantId, at])
+  @@index([customerId, at])
+  @@map("consent_events")
+}
+
+/// FR-APP-04/05: one pack (or one batch of a purchase line) on a household's shelf.
+model HouseholdItem {
+  id           String        @id @default(uuid(7)) @db.Uuid
+  householdId  String        @map("household_id") @db.Uuid
+  /// Product master entry, when the barcode is known.
+  productId    String?       @map("product_id") @db.Uuid
+  gtin         String?       @db.Char(14)
+  name         String        @db.VarChar(200)
+  brand        String?       @db.VarChar(80)
+  /// Where it was bought, for linked purchases.
+  tenantId     String?       @map("tenant_id") @db.Uuid
+  saleId       String?       @map("sale_id") @db.Uuid
+  saleLineId   String?       @map("sale_line_id") @db.Uuid
+  batchId      String?       @map("batch_id") @db.Uuid
+  batchNo      String?       @map("batch_no") @db.VarChar(40)
+  purchasedAt  DateTime      @map("purchased_at")
+  /// Null means "expiry needed": no date is ever invented (design §11, rule 1).
+  expiryDate   DateTime?     @map("expiry_date") @db.Date
+  expirySource ExpirySource? @map("expiry_source")
+  qty          Decimal       @db.Decimal(12, 3)
+  uom          UnitOfMeasure @default(PCS)
+  storage      StorageArea   @default(PANTRY)
+  status       ItemStatus    @default(ACTIVE)
+  statusAt     DateTime?     @map("status_at")
+  /// What was paid for the quantity first added, for the waste and savings summary.
+  pricePaise   Int?          @map("price_paise")
+  addedBy      String?       @map("added_by") @db.Uuid
+  createdAt    DateTime      @default(now()) @map("created_at")
+  updatedAt    DateTime      @updatedAt @map("updated_at")
+
+  household Household      @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  events    ItemEvent[]
+  changes   ExpiryChange[]
+
+  // Linking a sale twice adds nothing: unique (household, sale line, batch) NULLS NOT DISTINCT in SQL.
+  @@index([householdId, status, expiryDate])
+  @@index([batchId])
+  @@map("household_items")
+}
+
+/// Append-only: added, used (with quantity), thrown away, moved. Feeds the monthly summary.
+model ItemEvent {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  itemId      String   @map("item_id") @db.Uuid
+  householdId String   @map("household_id") @db.Uuid
+  kind        String   @db.VarChar(20)
+  qty         Decimal? @db.Decimal(12, 3)
+  valuePaise  Int?     @map("value_paise")
+  /// Days to expiry when it happened (negative: after expiry).
+  daysLeft    Int?     @map("days_left")
+  actorId     String?  @map("actor_id") @db.Uuid
+  at          DateTime @default(now())
+
+  item HouseholdItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@index([householdId, at])
+  @@index([itemId, at])
+  @@map("item_events")
+}
+
+/// Append-only history of an item's expiry date, including corrections fanned out from a retailer batch.
+model ExpiryChange {
+  id          String       @id @default(uuid(7)) @db.Uuid
+  itemId      String       @map("item_id") @db.Uuid
+  householdId String       @map("household_id") @db.Uuid
+  oldDate     DateTime?    @map("old_date") @db.Date
+  newDate     DateTime     @map("new_date") @db.Date
+  source      ExpirySource
+  reason      String?      @db.VarChar(200)
+  actorId     String?      @map("actor_id") @db.Uuid
+  at          DateTime     @default(now())
+
+  item HouseholdItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@index([itemId, at])
+  @@map("expiry_changes")
 }

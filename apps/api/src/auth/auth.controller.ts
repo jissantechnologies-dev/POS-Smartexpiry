@@ -12,6 +12,12 @@ import { PrincipalService } from "./principal.service.js";
 import { TokensService, type IssuedSession } from "./tokens.service.js";
 
 export const REFRESH_COOKIE = "se_rt";
+/** The customer app keeps its refresh token in the device's secure store instead of a cookie. */
+const isApp = (req: Request) => req.headers["x-client"] === "app";
+const bodyToken = (req: Request) => {
+  const t = (req.body as { refreshToken?: unknown } | undefined)?.refreshToken;
+  return isApp(req) && typeof t === "string" && t.length < 200 ? t : undefined;
+};
 const COOKIE_PATH = "/api/v1/auth";
 
 @ApiTags("auth")
@@ -24,9 +30,13 @@ export class AuthController {
     @Inject(CONFIG) private readonly config: AppConfig,
   ) {}
 
-  /** Sets the refresh cookie and returns the access token with the caller's profile. */
-  private async respond(res: Response, s: IssuedSession) {
-    res.cookie(REFRESH_COOKIE, s.refreshToken, {
+  /**
+   * Sets the refresh cookie and returns the access token with the caller's profile. A customer
+   * signed in from the app (X-Client: app) gets the refresh token in the body instead.
+   */
+  private async respond(res: Response, s: IssuedSession, req?: Request) {
+    const inBody = !!req && isApp(req) && s.subjectType === "CUSTOMER";
+    if (!inBody) res.cookie(REFRESH_COOKIE, s.refreshToken, {
       httpOnly: true, secure: this.config.cookieSecure, sameSite: "strict", path: COOKIE_PATH, expires: s.refreshExpires,
     });
     let principal: Principal | null;
@@ -35,7 +45,7 @@ export class AuthController {
     if (!principal) throw Problems.unauthenticated();
     const state = requestContext.getStore();
     if (state) state.principal = principal;
-    return { accessToken: s.accessToken, expiresIn: s.expiresIn, me: await this.auth.me(principal) };
+    return { accessToken: s.accessToken, expiresIn: s.expiresIn, ...(inBody ? { refreshToken: s.refreshToken } : {}), me: await this.auth.me(principal) };
   }
 
   private clear(res: Response) {
@@ -60,11 +70,11 @@ export class AuthController {
   @ApiCookieAuth(REFRESH_COOKIE)
   @ApiOperation({ summary: "Rotate the refresh cookie and get a new access token" })
   async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    const token = req.cookies?.[REFRESH_COOKIE] as string | undefined;
+    const token = bodyToken(req) ?? (req.cookies?.[REFRESH_COOKIE] as string | undefined);
     if (!token) throw Problems.unauthenticated();
     try {
       const { session } = await this.tokens.rotate(token);
-      return await this.respond(res, session);
+      return await this.respond(res, session, req);
     } catch (e) {
       if ((e as { code?: string }).code !== "REFRESH_RACE") this.clear(res);
       throw e;
@@ -74,7 +84,7 @@ export class AuthController {
   @Public() @Post("logout") @HttpCode(204)
   @ApiOperation({ summary: "End this session" })
   async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    const token = req.cookies?.[REFRESH_COOKIE] as string | undefined;
+    const token = bodyToken(req) ?? (req.cookies?.[REFRESH_COOKIE] as string | undefined);
     if (token) await this.tokens.revokeByToken(token);
     this.clear(res);
   }
@@ -109,7 +119,7 @@ export class AuthController {
   @Public() @Post("customer/verify") @HttpCode(200)
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @ApiOperation({ summary: "Customer sign-in or sign-up with the SMS code" })
-  async customerVerify(@Body() dto: OtpVerifyDto, @Res({ passthrough: true }) res: Response) {
-    return this.respond(res, await this.auth.customerVerify(dto.mobile, dto.code, dto.name));
+  async customerVerify(@Body() dto: OtpVerifyDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    return this.respond(res, await this.auth.customerVerify(dto.mobile, dto.code, dto.name), req);
   }
 }

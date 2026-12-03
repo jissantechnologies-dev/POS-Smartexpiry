@@ -49,7 +49,7 @@ export class AuthGuard implements CanActivate {
 
     if (claims.typ === "customer") {
       if (audience === "staff") throw Problems.forbidden("This area is for retail staff.");
-      const exists = await this.db.global((tx) => tx.customer.count({ where: { id: claims.sub } }));
+      const exists = await this.db.as({ customerId: claims.sub }, (tx) => tx.customer.count({ where: { id: claims.sub } }));
       if (!exists) throw Problems.unauthenticated();
       state.principal = { kind: "customer", customerId: claims.sub, sessionFamily: claims.sid };
       return true;

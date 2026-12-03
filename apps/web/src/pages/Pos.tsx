@@ -12,6 +12,7 @@ import { ExpiryPill, Logo } from "@/components/ui";
 import { Dialog, ErrorNote, Field, SelectField, fieldErr, fmtDateTime } from "@/components/forms";
 import { InvoicePaper, PrintLayer, printDocument, type PaperSize } from "@/components/Invoice";
 import { ReturnDialog } from "@/components/ReturnDialog";
+import { TillConsent } from "@/components/TillConsent";
 import { useAuth } from "@/auth/AuthContext";
 import { ApiError, get, post } from "@/lib/api";
 import { useStores } from "@/lib/queries";
@@ -172,7 +173,7 @@ function LockScreen({ pairing, onUnpair, onSignedIn }: { pairing: TillPairing; o
 
 /* ================================================================ the till */
 
-interface Customer { mobile: string; registered: boolean; name: string | null; visits: number }
+interface Customer { mobile: string; linked: boolean; name: string | null; visits: number }
 interface B2b { on: boolean; gstin: string; name: string }
 
 function Till({ pairing, onUnpair }: { pairing: TillPairing; onUnpair: () => void }) {
@@ -516,9 +517,11 @@ function Till({ pairing, onUnpair }: { pairing: TillPairing; onUnpair: () => voi
             <label className="label flex items-center gap-1.5" htmlFor="mobile"><UserRound size={15} /> Customer mobile</label>
             <input id="mobile" className="input" inputMode="tel" placeholder="Optional · e.g. 98450 12345" value={mobile} onChange={(e) => setMobile(e.target.value)} />
             {customer && (
-              <div className={`mt-2 rounded-lg px-3 py-2 text-sm ${customer.registered ? "bg-brand-50 text-brand-800" : "bg-ink-100 text-ink-700"}`}>
+              <div className={`mt-2 rounded-lg px-3 py-2 text-sm ${customer.linked ? "bg-brand-50 text-brand-800" : "bg-ink-100 text-ink-700"}`}>
                 <div className="font-semibold">{customer.name ?? "Customer"}{customer.visits ? ` · ${customer.visits} earlier visit${customer.visits === 1 ? "" : "s"}` : " · first visit"}</div>
-                <div className="flex items-center gap-1 text-xs"><Smartphone size={12} />{customer.registered ? "On SmartExpiry. Items reach their app once they've agreed to link purchases." : "Not on SmartExpiry yet. The e-bill link works without the app."}</div>
+                {customer.linked
+                  ? <div className="flex items-center gap-1 text-xs"><Smartphone size={12} />Linked to SmartExpiry: this bill's items go to their household with the batch expiry.</div>
+                  : <TillConsent mobile={customer.mobile} storeId={pairing.storeId} onLinked={(name) => setCustomer({ ...customer, linked: true, name: name ?? customer.name })} />}
               </div>
             )}
             <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={b2b.on} onChange={(e) => setB2b({ ...b2b, on: e.target.checked })} /><Building2 size={15} /> Business purchase (B2B invoice)</label>

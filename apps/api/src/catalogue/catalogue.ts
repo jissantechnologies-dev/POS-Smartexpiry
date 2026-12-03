@@ -307,7 +307,8 @@ export class CatalogueService {
         tenantId, action: "batch.expiry.correct", entity: "batch", entityId: batchId,
         before: { expiryDate: from }, after: { expiryDate: dto.expiryDate, reason: dto.reason },
       });
-      // Reminders and expiry alerts (Phases 8-9) re-plan from this event.
+      // Households holding this batch get the new date, with the reason in their history (Phase 8); reminders re-plan in Phase 9.
+      const [fan] = await tx.$queryRaw<{ n: number }[]>`SELECT household_batch_expiry_corrected(${batchId}::uuid, ${dto.expiryDate}::date, ${dto.reason}) AS n`;
       await emit(tx, tenantId, "batch.expiry_corrected", {
         batchId, tenantProductId: batch.tenantProductId, batchNo: batch.batchNo, from, to: dto.expiryDate, reason: dto.reason, actorId: p.userId,
       });
@@ -315,7 +316,7 @@ export class CatalogueService {
       const deliveries = await this.webhooks.recordForTenant(tx, tenantId, "batch.expiry_corrected", {
         batchId, batchNo: batch.batchNo, tenantProductId: batch.tenantProductId, from, to: dto.expiryDate, reason: dto.reason,
       });
-      return { result: { id: batchId, expiryDate: dto.expiryDate, previous: from }, deliveries };
+      return { result: { id: batchId, expiryDate: dto.expiryDate, previous: from, householdItemsUpdated: fan?.n ?? 0 }, deliveries };
     });
     await this.webhooks.send(out.deliveries, tenantId);
     return out.result;

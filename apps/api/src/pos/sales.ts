@@ -83,6 +83,12 @@ export interface Allocation { saleLineId: string; batchId: string; locationId: s
  * shop floor before back store. Stock that isn't there is recorded as an issue, not refused: the
  * goods have already left with the customer. Live till bills refuse an expired batch instead.
  */
+/** Adds a bill to the consenting customer's household (SECURITY DEFINER; checks consent in the database). Items added. */
+export async function linkToHousehold(tx: Tx, saleId: string): Promise<number> {
+  const [r] = await tx.$queryRaw<{ n: number }[]>`SELECT link_sale_to_household(${saleId}::uuid) AS n`;
+  return r?.n ?? 0;
+}
+
 export async function allocateFefo(tx: Tx, storeId: string, lines: AllocLine[], billDay: string, live: boolean, issues: Issue[]) {
   const ids = [...new Set(lines.map((l) => l.tenantProductId))];
   const levels = await tx.stockLevel.findMany({
@@ -297,14 +303,15 @@ export class SalesService {
     if (!live || terminal.lastSeenAt === null || now.getTime() - terminal.lastSeenAt.getTime() > 60_000) {
       await tx.terminal.update({ where: { id: terminal.id }, data: { lastSeenAt: now } });
     }
-    // Phase 8 links the bill to the customer's household (with consent) from this event.
+    // FR-POS-08: if this number's owner has consented to this retailer, the items join their household now.
+    const householdItems = customerMobile ? await linkToHousehold(tx, sale.id) : 0;
     await emit(tx, tenantId, "sale.completed", {
       saleId: sale.id, storeId: store.id, invoiceNo: sale.invoiceNo, customerMobile, totalPaise: t.payable, billedAt: billedAt.toISOString(),
       lines: dto.lines.map((l, i) => ({ tenantProductId: l.tenantProductId, qty: l.qty, batches: allocations.filter((a) => a.saleLineId === lineIds[i]).map((a) => ({ batchId: a.batchId, qty: a.qty })) })),
     });
     return {
       id: sale.id, invoiceNo: sale.invoiceNo, status: "created" as const, totalPaise: t.payable, changePaise: pay.changePaise,
-      issues: issues.map((i) => ({ code: i.code, message: i.message })),
+      issues: issues.map((i) => ({ code: i.code, message: i.message })), householdItems,
     };
   }
 
@@ -441,10 +448,17 @@ export class SalesService {
         _count: { _all: true }, _sum: { totalPaise: true }, _max: { billedAt: true }, _min: { billedAt: true },
         orderBy: { _sum: { totalPaise: "desc" } }, take: 500,
       });
-      const registered = await tx.customer.findMany({ where: { mobile: { in: rows.map((r) => r.customerMobile!) } }, select: { mobile: true, name: true } });
+      // Row-level security shows a retailer only the customers who consented to it (Phase 8).
+      const linked = await tx.customer.findMany({
+        where: { mobile: { in: rows.map((r) => r.customerMobile!) } },
+        select: { mobile: true, name: true, consents: { where: { revokedAt: null }, select: { channel: true, grantedAt: true } } },
+      });
       return rows.map((r) => {
-        const c = registered.find((x) => x.mobile === r.customerMobile);
-        return { mobile: r.customerMobile!, visits: r._count._all, spentPaise: r._sum.totalPaise ?? 0, firstVisit: r._min.billedAt, lastVisit: r._max.billedAt, registered: !!c, name: c?.name ?? null };
+        const c = linked.find((x) => x.mobile === r.customerMobile);
+        return {
+          mobile: r.customerMobile!, visits: r._count._all, spentPaise: r._sum.totalPaise ?? 0, firstVisit: r._min.billedAt, lastVisit: r._max.billedAt,
+          linked: !!c, linkedVia: c?.consents[0]?.channel ?? null, linkedAt: c?.consents[0]?.grantedAt ?? null, name: c?.name ?? null,
+        };
       });
     });
   }

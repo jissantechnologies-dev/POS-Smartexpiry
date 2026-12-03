@@ -9,7 +9,7 @@ services:
     branch: main
     buildCommand: >-
       corepack enable &&
-      NODE_ENV=development pnpm install --frozen-lockfile &&
+      NODE_ENV=development pnpm install --frozen-lockfile --filter "@smartexpiry/api..." &&
       pnpm --filter "@smartexpiry/api..." build
     startCommand: node --enable-source-maps apps/api/dist/main.js
     healthCheckPath: /api/v1/health

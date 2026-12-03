@@ -56,7 +56,11 @@ export function loadConfig(): AppConfig {
 
   return {
     port: Number(process.env.API_PORT ?? process.env.PORT ?? 3000),
-    webOrigin: (process.env.WEB_ORIGIN ?? "http://localhost:5173").split(",").map((s) => s.trim()),
+    // Outside production the Expo dev server's web build (localhost:8081) may call the API too; native apps don't need CORS.
+    webOrigin: [
+      ...(process.env.WEB_ORIGIN ?? "http://localhost:5173").split(",").map((s) => s.trim()),
+      ...(isProduction ? [] : ["http://localhost:8081"]),
+    ],
     appDatabaseUrl: required("APP_DATABASE_URL"),
     redisUrl: required("REDIS_URL"),
     jwtSecret: new TextEncoder().encode(secret),

@@ -217,10 +217,10 @@ describe("invoices and e-bills", () => {
   });
 
   it("looks up a customer by mobile and lists repeat customers", async () => {
-    expect((await ravi.get("/pos/customers/lookup?mobile=9845012345")).body).toMatchObject({ registered: true, name: "Priya Menon", visits: 3 });
+    expect((await ravi.get("/pos/customers/lookup?mobile=9845012345")).body).toMatchObject({ linked: true, name: "Priya Menon", visits: 3 });
     expect((await ravi.get("/pos/customers/lookup?mobile=12345")).body.errors[0].field).toBe("mobile");
     const list = (await krm.get("/sales/customers")).body;
-    expect(list.find((c: any) => c.mobile === "+919845012345")).toMatchObject({ visits: 3, registered: true });
+    expect(list.find((c: any) => c.mobile === "+919845012345")).toMatchObject({ visits: 3, linked: true });
     expect((await ravi.get("/sales/customers")).status).toBe(403);
   });
 });

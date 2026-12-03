@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength } from "class-validator";
-import { OTP_PURPOSES, type OtpPurpose } from "./otp.service.js";
+import { OTP_PURPOSES } from "./otp.service.js";
 
 export class LoginDto {
   @ApiProperty({ example: "vikram@freshmartstores.in", description: "Email or 10-digit mobile" })
@@ -25,7 +25,7 @@ export class OtpRequestDto {
 
   @ApiProperty({ enum: OTP_PURPOSES })
   @IsIn(OTP_PURPOSES as unknown as string[])
-  purpose: OtpPurpose;
+  purpose: (typeof OTP_PURPOSES)[number];
 }
 
 export class OtpVerifyDto {

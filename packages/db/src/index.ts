@@ -17,6 +17,8 @@ export interface DbContext {
   userId?: string | null;
   /** Super Admin only: lifts tenant isolation for platform screens. */
   platform?: boolean;
+  /** Signed-in shopper (Phase 8): household tables show only their households' rows. */
+  customerId?: string | null;
 }
 
 export function createPrismaClient(connectionString: string, opts: { log?: boolean } = {}): PrismaClient {
@@ -40,7 +42,8 @@ export async function withContext<T>(
       await tx.$queryRaw`SELECT
         set_config('app.tenant_id', ${ctx.tenantId ?? ""}, true),
         set_config('app.user_id', ${ctx.userId ?? ""}, true),
-        set_config('app.platform', ${ctx.platform ? "on" : "off"}, true)`;
+        set_config('app.platform', ${ctx.platform ? "on" : "off"}, true),
+        set_config('app.customer_id', ${ctx.customerId ?? ""}, true)`;
       return fn(tx);
     },
     { timeout: opts.timeout ?? 10_000, isolationLevel: opts.isolationLevel },
