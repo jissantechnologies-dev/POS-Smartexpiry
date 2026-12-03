@@ -153,7 +153,7 @@ All under `/api/v1`. Errors are RFC 9457 problem details with a stable `code` (e
 - Customer-side tables (households, items, consents) have their own row-level policies keyed on `app.customer_id`; work that crosses between a shop and a shopper goes through narrow `SECURITY DEFINER` functions. A shop sees a shopper's name only after they consented to that shop.
 - Managed Postgres (Neon/Supabase) needs the runtime role created with a password, and the owner role must be
   able to bypass RLS for the two `SECURITY DEFINER` functions. Covered in the Phase 11 deployment runbook.
-- The Vercel demo (smartexpiry-demo.vercel.app) runs Phase 7 until the Phase 8 migration is applied to Neon and the API and web are redeployed (see `docs/deploy-demo.md`). The mobile app isn't hosted; point a local `pnpm dev:app` at the demo API with `EXPO_PUBLIC_API_URL` (and add its origin to `WEB_ORIGIN` for the web preview).
+- The Vercel demo (smartexpiry-demo.vercel.app) runs Phase 8 (see `docs/deploy-demo.md`). The mobile app isn't hosted; point a local `pnpm dev:app` at the demo API with `EXPO_PUBLIC_API_URL` (and add its origin to `WEB_ORIGIN` for the web preview).
 - Alerts are scanned by a timer inside the API (`ALERT_SCAN_MINUTES`, default 15) and when the alerts list is
   opened; the BullMQ worker takes this over in Phase 9, along with push, email and digest notifications for `alert.raised`.
   The outbox is written but not yet relayed.
