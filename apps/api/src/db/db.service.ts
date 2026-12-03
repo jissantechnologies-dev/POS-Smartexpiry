@@ -1,4 +1,4 @@
-import { Inject, Injectable, type OnModuleDestroy } from "@nestjs/common";
+import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import { createPrismaClient, withContext, lookupLogin, type DbContext, type PrismaClient, type Tx } from "@smartexpiry/db";
 import { CONFIG, type AppConfig } from "../config.js";
 import { currentRequest } from "../common/context.js";
@@ -9,11 +9,27 @@ import { currentRequest } from "../common/context.js";
  * returns nothing rather than another tenant's rows.
  */
 @Injectable()
-export class DbService implements OnModuleDestroy {
+export class DbService implements OnModuleInit, OnModuleDestroy {
   readonly prisma: PrismaClient;
 
   constructor(@Inject(CONFIG) config: AppConfig) {
     this.prisma = createPrismaClient(config.appDatabaseUrl);
+  }
+
+  /**
+   * Tenant isolation depends on row-level security, which a superuser or BYPASSRLS role
+   * silently skips. Refuse to serve requests with such a role (e.g. the owner's connection
+   * string pasted into APP_DATABASE_URL).
+   */
+  async onModuleInit() {
+    const [role] = await this.prisma.$queryRaw<{ name: string; unsafe: boolean }[]>`
+      SELECT rolname AS name, (rolsuper OR rolbypassrls) AS unsafe FROM pg_roles WHERE rolname = current_user`;
+    if (role?.unsafe) {
+      throw new Error(
+        `APP_DATABASE_URL connects as "${role.name}", which bypasses row-level security. ` +
+        "Use the restricted runtime role (smartexpiry_app); the owner role is for migrations only.",
+      );
+    }
   }
 
   async onModuleDestroy() {
