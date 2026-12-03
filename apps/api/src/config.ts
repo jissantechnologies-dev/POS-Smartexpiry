@@ -19,6 +19,21 @@ export interface AppConfig {
   trustProxyHops: number;
   /** Minutes between alert scans of every tenant (0 = off; tests). The worker takes this over in Phase 9. */
   alertScanMinutes: number;
+  /** Phase 7 integration engine. */
+  integrations: {
+    /** Run the import and webhook workers in this process (off: accept bills, process elsewhere). */
+    workers: boolean;
+    /** BullMQ key prefix, so environments sharing a Redis don't take each other's jobs. */
+    queuePrefix: string;
+    /** Multiplies retry delays; tests shrink them to milliseconds. */
+    retryScale: number;
+    /** Seconds between sweeps for work the queue lost (0 = off). */
+    sweepSeconds: number;
+    /** Allow webhooks to private and loopback addresses (development and tests only). */
+    allowPrivateWebhooks: boolean;
+    /** Inbound requests per connection per minute. */
+    requestsPerMinute: number;
+  };
 }
 
 function required(name: string): string {
@@ -55,6 +70,14 @@ export function loadConfig(): AppConfig {
     demoMode,
     trustProxyHops: Number(process.env.TRUST_PROXY_HOPS ?? 1),
     alertScanMinutes: Number(process.env.ALERT_SCAN_MINUTES ?? 15),
+    integrations: {
+      workers: process.env.INTEGRATION_WORKERS !== "off",
+      queuePrefix: process.env.QUEUE_PREFIX ?? "se",
+      retryScale: Number(process.env.INTEGRATION_RETRY_SCALE ?? 1),
+      sweepSeconds: Number(process.env.INTEGRATION_SWEEP_SECONDS ?? 60),
+      allowPrivateWebhooks: !isProduction && process.env.WEBHOOK_ALLOW_PRIVATE !== "false",
+      requestsPerMinute: Number(process.env.INTEGRATION_RPM ?? 600),
+    },
   };
 }
 

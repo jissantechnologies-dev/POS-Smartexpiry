@@ -58,7 +58,7 @@ export function InvoicePaper({ doc, size, creditNote }: { doc: InvoiceDoc; size:
           <>
             <div>Invoice <b>{doc.invoiceNo}</b></div>
             <div>Date {when(doc.billedAt)}</div>
-            <div>Till {doc.terminal}{doc.cashier ? ` · ${doc.cashier}` : ""}</div>
+            <div>{doc.terminal ? `Till ${doc.terminal}${doc.cashier ? ` · ${doc.cashier}` : ""}` : "Imported from your POS"}</div>
             {doc.buyer.mobile && <div>Customer {doc.buyer.mobile}</div>}
           </>
         )}

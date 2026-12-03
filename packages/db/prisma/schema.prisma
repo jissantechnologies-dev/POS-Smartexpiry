@@ -198,6 +198,7 @@ model Store {
   shifts         Shift[]
   sales          Sale[]
   saleReturns    SaleReturn[]
+  connections    IntegrationConnection[]
 
   @@unique([tenantId, code])
   @@unique([tenantId, id])
@@ -397,6 +398,7 @@ model TenantProduct {
   poLines   PurchaseOrderLine[]
   grnLines  GoodsReceiptLine[]
   saleLines SaleLine[]
+  itemMappings ItemMapping[]
 
   @@unique([tenantId, productId])
   @@unique([tenantId, sku])
@@ -863,10 +865,15 @@ model Sale {
   id             String   @id @db.Uuid
   tenantId       String   @map("tenant_id") @db.Uuid
   storeId        String   @map("store_id") @db.Uuid
-  terminalId     String   @map("terminal_id") @db.Uuid
+  /// Null for bills imported from an external POS.
+  terminalId     String?  @map("terminal_id") @db.Uuid
   shiftId        String?  @map("shift_id") @db.Uuid
-  invoiceNo      String   @map("invoice_no") @db.VarChar(16)
-  cashierId      String   @map("cashier_id") @db.Uuid
+  /// Our till numbers are 16 characters at most (GST rule 46); an imported bill keeps the external POS's number.
+  invoiceNo      String   @map("invoice_no") @db.VarChar(40)
+  cashierId      String?  @map("cashier_id") @db.Uuid
+  /// Set on imported bills (source IMPORT).
+  connectionId   String?  @map("connection_id") @db.Uuid
+  externalTxnId  String?  @map("external_txn_id") @db.VarChar(64)
   /// FR-POS-08: the customer's mobile; linked to their SmartExpiry household in Phase 8 when they consent.
   customerMobile String?  @map("customer_mobile") @db.VarChar(13)
   customerId     String?  @map("customer_id") @db.Uuid
@@ -892,7 +899,7 @@ model Sale {
   source         String   @default("POS")
 
   store    Store        @relation(fields: [tenantId, storeId], references: [tenantId, id])
-  terminal Terminal     @relation(fields: [tenantId, terminalId], references: [tenantId, id])
+  terminal Terminal?    @relation(fields: [tenantId, terminalId], references: [tenantId, id])
   shift    Shift?       @relation(fields: [tenantId, shiftId], references: [tenantId, id])
   lines    SaleLine[]
   payments Payment[]
@@ -925,6 +932,9 @@ model SaleLine {
   igstPaise       Int     @map("igst_paise")
   totalPaise      Int     @map("total_paise")
   returnedQty     Decimal @default(0) @map("returned_qty") @db.Decimal(12, 3)
+  /// Batch and expiry as an external POS reported them (imports); feeds household reminders in Phase 8.
+  reportedBatchNo String?   @map("reported_batch_no") @db.VarChar(40)
+  reportedExpiry  DateTime? @map("reported_expiry") @db.Date
 
   sale          Sale             @relation(fields: [tenantId, saleId], references: [tenantId, id])
   tenantProduct TenantProduct    @relation(fields: [tenantId, tenantProductId], references: [tenantId, id])
@@ -1043,4 +1053,138 @@ model SyncIssue {
 
   @@index([tenantId, resolvedAt])
   @@map("sync_issues")
+}
+
+// ======================================================================= integration engine (Phase 7)
+
+enum ImportStatus {
+  RECEIVED
+  PROCESSING
+  NEEDS_MAPPING
+  RETRYING
+  COMPLETED
+  DEAD
+}
+
+enum MappingStatus {
+  PENDING
+  MAPPED
+  IGNORED
+}
+
+enum DeliveryStatus {
+  PENDING
+  RETRYING
+  DELIVERED
+  DEAD
+}
+
+/// An external POS sending bills (FR-INT-01). The API key is stored as a hash; the signing
+/// secret is encrypted, because the server needs it to check and make signatures.
+model IntegrationConnection {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  name           String
+  /// First characters of the key, so people can tell keys apart.
+  keyPrefix      String    @map("key_prefix") @db.VarChar(16)
+  apiKeyHash     String    @unique @map("api_key_hash") @db.Char(64)
+  /// AES-256-GCM, key derived from the server secret.
+  secretEnc      String    @map("secret_enc")
+  webhookUrl     String?   @map("webhook_url")
+  ipAllowlist    String[]  @default([]) @map("ip_allowlist")
+  fieldMapping   Json      @default("{}") @map("field_mapping")
+  /// Used when a bill doesn't say which store it's from.
+  defaultStoreId String?   @map("default_store_id") @db.Uuid
+  isActive       Boolean   @default(true) @map("is_active")
+  createdBy      String    @map("created_by") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+  rotatedAt      DateTime? @map("rotated_at")
+  lastUsedAt     DateTime? @map("last_used_at")
+
+  defaultStore Store?                @relation(fields: [tenantId, defaultStoreId], references: [tenantId, id])
+  imports      ImportedTransaction[]
+  mappings     ItemMapping[]
+  deliveries   WebhookDelivery[]
+
+  @@unique([tenantId, id])
+  @@map("integration_connections")
+}
+
+/// A bill received from an external POS (FR-INT-02/03). The row is the source of truth for
+/// its progress; the queue only decides when it's worked on.
+model ImportedTransaction {
+  id             String       @id @default(uuid(7)) @db.Uuid
+  tenantId       String       @map("tenant_id") @db.Uuid
+  connectionId   String       @map("connection_id") @db.Uuid
+  externalTxnId  String       @map("external_txn_id") @db.VarChar(64)
+  idempotencyKey String       @map("idempotency_key") @db.VarChar(128)
+  /// SHA-256 of the body as received: a retry must send the same bill.
+  payloadHash    String       @map("payload_hash") @db.Char(64)
+  payload        Json
+  storeId        String?      @map("store_id") @db.Uuid
+  status         ImportStatus @default(RECEIVED)
+  attempts       Int          @default(0)
+  nextAttemptAt  DateTime?    @map("next_attempt_at")
+  lastError      String?      @map("last_error")
+  saleId         String?      @map("sale_id") @db.Uuid
+  result         Json?
+  receivedAt     DateTime     @default(now()) @map("received_at")
+  processedAt    DateTime?    @map("processed_at")
+
+  connection IntegrationConnection @relation(fields: [tenantId, connectionId], references: [tenantId, id])
+
+  @@unique([connectionId, externalTxnId])
+  @@unique([connectionId, idempotencyKey])
+  @@index([tenantId, status])
+  @@index([tenantId, receivedAt])
+  @@index([status, nextAttemptAt])
+  @@map("imported_transactions")
+}
+
+/// An item a POS sent that we couldn't match by GTIN or code (FR-INT-04). Mapping it once
+/// applies to every bill from that connection.
+model ItemMapping {
+  id              String        @id @default(uuid(7)) @db.Uuid
+  tenantId        String        @map("tenant_id") @db.Uuid
+  connectionId    String        @map("connection_id") @db.Uuid
+  externalKey     String        @map("external_key") @db.VarChar(140)
+  sampleName      String?       @map("sample_name")
+  sampleLine      Json          @default("{}") @map("sample_line")
+  status          MappingStatus @default(PENDING)
+  tenantProductId String?       @map("tenant_product_id") @db.Uuid
+  seenCount       Int           @default(1) @map("seen_count")
+  firstSeenAt     DateTime      @default(now()) @map("first_seen_at")
+  lastSeenAt      DateTime      @default(now()) @map("last_seen_at")
+  mappedBy        String?       @map("mapped_by") @db.Uuid
+  mappedAt        DateTime?     @map("mapped_at")
+
+  connection    IntegrationConnection @relation(fields: [tenantId, connectionId], references: [tenantId, id])
+  tenantProduct TenantProduct?        @relation(fields: [tenantId, tenantProductId], references: [tenantId, id])
+
+  @@unique([connectionId, externalKey])
+  @@index([tenantId, status])
+  @@map("item_mappings")
+}
+
+/// An outbound webhook to the POS (import.completed, import.failed, batch.expiry_corrected).
+model WebhookDelivery {
+  id             String         @id @default(uuid(7)) @db.Uuid
+  tenantId       String         @map("tenant_id") @db.Uuid
+  connectionId   String         @map("connection_id") @db.Uuid
+  event          String
+  payload        Json
+  status         DeliveryStatus @default(PENDING)
+  attempts       Int            @default(0)
+  nextAttemptAt  DateTime?      @map("next_attempt_at")
+  lastStatusCode Int?           @map("last_status_code")
+  lastError      String?        @map("last_error")
+  createdAt      DateTime       @default(now()) @map("created_at")
+  deliveredAt    DateTime?      @map("delivered_at")
+
+  connection IntegrationConnection @relation(fields: [tenantId, connectionId], references: [tenantId, id])
+
+  @@index([tenantId, createdAt])
+  @@index([status, nextAttemptAt])
+  @@map("webhook_deliveries")
 }

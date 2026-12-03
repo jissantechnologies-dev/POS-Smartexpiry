@@ -28,6 +28,10 @@ import { AlertsController, AlertsService } from "./inventory/alerts.js";
 import { TerminalsController, TerminalsService } from "./pos/terminals.js";
 import { SalesController, SalesService } from "./pos/sales.js";
 import { PosOpsController, ReturnsService, ShiftsService, SyncIssuesService } from "./pos/returns.js";
+import { IntegrationQueue } from "./integrations/queue.js";
+import { IntegrationSecrets, WebhooksService } from "./integrations/webhooks.js";
+import { ImportsService, InboundAuthService, IntegrationApiController, IntegrationMonitorController } from "./integrations/imports.js";
+import { ConnectionsController, ConnectionsService } from "./integrations/connections.js";
 
 @ApiTags("health")
 @Controller("health")
@@ -40,7 +44,7 @@ class HealthController {
       this.db.prisma.$queryRaw`SELECT 1`.then(() => "ok").catch(() => "down"),
       this.redis.client.ping().then(() => "ok").catch(() => "down"),
     ]);
-    return { status: db === "ok" && redis === "ok" ? "ok" : "degraded", db, redis, version: "0.6.0" };
+    return { status: db === "ok" && redis === "ok" ? "ok" : "degraded", db, redis, version: "0.7.0" };
   }
 }
 
@@ -55,7 +59,8 @@ export class AppModule implements NestModule {
       module: AppModule,
       imports: [ThrottlerModule.forRoot({ throttlers: [{ name: "default", ttl: 60_000, limit: 120 }], skipIf: () => !config.rateLimit })],
       controllers: [HealthController, AuthController, RegistrationController, PlatformController, TenantController, CustomerController, ProductsController, CatalogueController,
-        PurchasingController, StockOpsController, AlertsController, TerminalsController, SalesController, PosOpsController],
+        PurchasingController, StockOpsController, AlertsController, TerminalsController, SalesController, PosOpsController,
+        IntegrationApiController, IntegrationMonitorController, ConnectionsController],
       providers: [
         { provide: CONFIG, useValue: config },
         DbService, RedisService, PasswordService, AuditService,
@@ -63,6 +68,7 @@ export class AppModule implements NestModule {
         RegistrationService, PlatformService, TenantService,
         ProductsService, CatalogueService, StockLedger, PurchasingService, StockOpsService, AlertsService,
         TerminalsService, SalesService, ReturnsService, ShiftsService, SyncIssuesService,
+        IntegrationQueue, IntegrationSecrets, WebhooksService, InboundAuthService, ImportsService, ConnectionsService,
         // Order matters: rate limit first, then authentication and authorisation.
         { provide: APP_GUARD, useClass: ThrottlerGuard },
         { provide: APP_GUARD, useClass: AuthGuard },

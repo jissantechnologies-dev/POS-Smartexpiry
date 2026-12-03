@@ -57,7 +57,7 @@ export class SyncDto {
 }
 export class SalesQuery {
   @ApiPropertyOptional({ format: "uuid" }) @IsOptional() @IsUUID() storeId?: string;
-  @ApiPropertyOptional({ description: "Invoice number or customer mobile" }) @IsOptional() @Transform(trim) @IsString() @MaxLength(20) q?: string;
+  @ApiPropertyOptional({ description: "Invoice number or customer mobile" }) @IsOptional() @Transform(trim) @IsString() @MaxLength(40) q?: string;
   @ApiPropertyOptional({ example: "2026-12-01" }) @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) from?: string;
   @ApiPropertyOptional({ example: "2026-12-03" }) @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) to?: string;
   @ApiPropertyOptional({ format: "uuid" }) @IsOptional() @IsUUID() shiftId?: string;
@@ -69,11 +69,63 @@ export class StoreQuery {
   @ApiPropertyOptional({ format: "uuid" }) @IsOptional() @IsUUID() storeId?: string;
 }
 
-interface Issue { code: SyncIssueCode; message: string; detail?: Record<string, unknown> }
-const issue = (code: SyncIssueCode, detail: Record<string, unknown> = {}, extra = ""): Issue => ({ code, message: SYNC_ISSUE_LABEL[code] + extra, detail });
+export interface Issue { code: SyncIssueCode; message: string; detail?: Record<string, unknown> }
+export const issue = (code: SyncIssueCode, detail: Record<string, unknown> = {}, extra = ""): Issue => ({ code, message: SYNC_ISSUE_LABEL[code] + extra, detail });
 
 /** IST calendar day of an instant. */
-const istDay = (d: Date) => new Date(d.getTime() + 330 * 60_000).toISOString().slice(0, 10);
+export const istDay = (d: Date) => new Date(d.getTime() + 330 * 60_000).toISOString().slice(0, 10);
+
+export interface AllocLine { tenantProductId: string; qty: number; batchId?: string; name: string }
+export interface Allocation { saleLineId: string; batchId: string; locationId: string; qty: number }
+
+/**
+ * Takes each line's quantity from the store's stock: the named batch first, then earliest expiry,
+ * shop floor before back store. Stock that isn't there is recorded as an issue, not refused: the
+ * goods have already left with the customer. Live till bills refuse an expired batch instead.
+ */
+export async function allocateFefo(tx: Tx, storeId: string, lines: AllocLine[], billDay: string, live: boolean, issues: Issue[]) {
+  const ids = [...new Set(lines.map((l) => l.tenantProductId))];
+  const levels = await tx.stockLevel.findMany({
+    where: { location: { storeId }, qty: { gt: 0 }, batch: { tenantProductId: { in: ids } } },
+    include: { batch: true, location: true },
+  });
+  const pool = levels.map((l) => ({
+    batchId: l.batchId, locationId: l.locationId, tp: l.batch.tenantProductId, batchNo: l.batch.batchNo,
+    expiry: ymd(l.batch.expiryDate), shopFloor: l.location.kind === "SHOP_FLOOR", qty: num(l.qty)!,
+  }));
+  const lineIds = lines.map(() => randomUUID());
+  const allocations: Allocation[] = [];
+  lines.forEach((l, i) => {
+    const name = l.name;
+    const expired = (e: string | null) => e !== null && e < billDay;
+    if (l.batchId) {
+      const b = pool.find((x) => x.batchId === l.batchId);
+      if (b && b.tp !== l.tenantProductId) throw fieldError(`lines.${i}.batchId`, "That batch belongs to another item.");
+      if (b && expired(b.expiry)) {
+        if (live) throw new AppError(422, "EXPIRED_BATCH", `${name} batch ${b.batchNo} expired on ${b.expiry}. Take it off the shelf; it can't be sold.`, { line: i });
+        issues.push(issue("EXPIRED_SOLD", { line: i, product: name, batchNo: b.batchNo, expiry: b.expiry }, `: ${name} ${b.batchNo}`));
+      }
+    }
+    const candidates = pool
+      .filter((x) => x.tp === l.tenantProductId && x.qty > 0 && (x.batchId === l.batchId || !expired(x.expiry)))
+      .sort((a, b) =>
+        Number(b.batchId === l.batchId) - Number(a.batchId === l.batchId)
+        || (a.expiry ?? "9999-12-31").localeCompare(b.expiry ?? "9999-12-31")
+        || Number(b.shopFloor) - Number(a.shopFloor)
+        || a.batchNo.localeCompare(b.batchNo));
+    let left = round3(l.qty);
+    for (const c of candidates) {
+      if (left <= 0) break;
+      const take = round3(Math.min(left, c.qty));
+      c.qty = round3(c.qty - take);
+      left = round3(left - take);
+      allocations.push({ saleLineId: lineIds[i]!, batchId: c.batchId, locationId: c.locationId, qty: take });
+    }
+    // The goods are in the customer's bag: record the bill, and let a manager fix the stock.
+    if (left > 0) issues.push(issue("STOCK_SHORT", { line: i, product: name, short: left }, `: ${name} short by ${left}`));
+  });
+  return { lineIds, allocations };
+}
 
 /** Bill links sent by SMS: signed, so the link alone grants read access to that one bill. */
 export class BillLinks {
@@ -206,45 +258,7 @@ export class SalesService {
     }
 
     // ---------------------------------------------------------------- stock, FEFO across the store's locations
-    const levels = await tx.stockLevel.findMany({
-      where: { location: { storeId: store.id }, qty: { gt: 0 }, batch: { tenantProductId: { in: ids } } },
-      include: { batch: true, location: true },
-    });
-    const pool = levels.map((l) => ({
-      batchId: l.batchId, locationId: l.locationId, tp: l.batch.tenantProductId, batchNo: l.batch.batchNo,
-      expiry: ymd(l.batch.expiryDate), shopFloor: l.location.kind === "SHOP_FLOOR", qty: num(l.qty)!,
-    }));
-    const lineIds = dto.lines.map(() => randomUUID());
-    const allocations: { saleLineId: string; batchId: string; locationId: string; qty: number }[] = [];
-    dto.lines.forEach((l, i) => {
-      const name = listings.find((x) => x.id === l.tenantProductId)!.product.name;
-      const expired = (e: string | null) => e !== null && e < billDay;
-      if (l.batchId) {
-        const b = pool.find((x) => x.batchId === l.batchId);
-        if (b && b.tp !== l.tenantProductId) throw fieldError(`lines.${i}.batchId`, "That batch belongs to another item.");
-        if (b && expired(b.expiry)) {
-          if (live) throw new AppError(422, "EXPIRED_BATCH", `${name} batch ${b.batchNo} expired on ${b.expiry}. Take it off the shelf; it can't be sold.`, { line: i });
-          issues.push(issue("EXPIRED_SOLD", { line: i, product: name, batchNo: b.batchNo, expiry: b.expiry }, `: ${name} ${b.batchNo}`));
-        }
-      }
-      const candidates = pool
-        .filter((x) => x.tp === l.tenantProductId && x.qty > 0 && (x.batchId === l.batchId || !expired(x.expiry)))
-        .sort((a, b) =>
-          Number(b.batchId === l.batchId) - Number(a.batchId === l.batchId)
-          || (a.expiry ?? "9999-12-31").localeCompare(b.expiry ?? "9999-12-31")
-          || Number(b.shopFloor) - Number(a.shopFloor)
-          || a.batchNo.localeCompare(b.batchNo));
-      let left = round3(l.qty);
-      for (const c of candidates) {
-        if (left <= 0) break;
-        const take = round3(Math.min(left, c.qty));
-        c.qty = round3(c.qty - take);
-        left = round3(left - take);
-        allocations.push({ saleLineId: lineIds[i]!, batchId: c.batchId, locationId: c.locationId, qty: take });
-      }
-      // The goods are in the customer's bag: record the bill, and let a manager fix the stock.
-      if (left > 0) issues.push(issue("STOCK_SHORT", { line: i, product: name, short: left }, `: ${name} short by ${left}`));
-    });
+    const { lineIds, allocations } = await allocateFefo(tx, store.id, dto.lines.map((l) => ({ ...l, name: listings.find((x) => x.id === l.tenantProductId)!.product.name })), billDay, live, issues);
 
     // ---------------------------------------------------------------- write
     const sale = await tx.sale.create({
@@ -323,9 +337,9 @@ export class SalesService {
         },
         orderBy: { billedAt: "desc" }, take: 200,
       });
-      const users = await tx.user.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.cashierId))] } }, select: { id: true, name: true } });
+      const users = await tx.user.findMany({ where: { id: { in: [...new Set(rows.flatMap((r) => (r.cashierId ? [r.cashierId] : [])))] } }, select: { id: true, name: true } });
       return rows.map((s) => ({
-        id: s.id, invoiceNo: s.invoiceNo, billedAt: s.billedAt, store: s.store, terminal: s.terminal.code, totalPaise: s.totalPaise,
+        id: s.id, invoiceNo: s.invoiceNo, billedAt: s.billedAt, store: s.store, terminal: s.terminal?.code ?? null, source: s.source, totalPaise: s.totalPaise,
         customerMobile: s.customerMobile, b2b: !!s.buyerGstin, offline: s.offline, lines: s._count.lines, returns: s._count.returns,
         openIssues: s.issues.length, methods: [...new Set(s.payments.map((x) => x.method))], cashier: users.find((u) => u.id === s.cashierId)?.name ?? null,
       }));
@@ -346,7 +360,7 @@ export class SalesService {
     });
     if (!s) return null;
     const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: s.tenantId }, select: { legalName: true, gstin: true } });
-    const cashier = internal ? await tx.user.findUnique({ where: { id: s.cashierId }, select: { name: true } }) : null;
+    const cashier = internal && s.cashierId ? await tx.user.findUnique({ where: { id: s.cashierId }, select: { name: true } }) : null;
     return {
       id: s.id, invoiceNo: s.invoiceNo, billedAt: s.billedAt, syncedAt: s.syncedAt, offline: s.offline, kind: s.buyerGstin ? "B2B" as const : "B2C" as const,
       seller: {
@@ -354,12 +368,14 @@ export class SalesService {
         pincode: s.store.pincode, stateCode: s.store.stateCode, gstin: s.store.gstin ?? tenant.gstin,
       },
       buyer: { gstin: s.buyerGstin, name: s.buyerName, mobile: internal ? s.customerMobile : s.customerMobile && `******${s.customerMobile.slice(-4)}` },
-      supplyState: s.supplyState, storeId: s.storeId, terminal: s.terminal.code, cashier: cashier?.name ?? null,
+      supplyState: s.supplyState, storeId: s.storeId, terminal: s.terminal?.code ?? null, cashier: cashier?.name ?? null, source: s.source,
       lines: s.lines.map((l) => ({
         id: l.id, lineNo: l.lineNo, tenantProductId: l.tenantProductId, name: l.tenantProduct.product.name, hsnCode: l.hsnCode, uom: l.tenantProduct.product.uom,
         qty: num(l.qty)!, returnedQty: num(l.returnedQty)!, mrpPaise: l.mrpPaise, unitPaise: l.unitPaise, discountPaise: l.discountPaise, gstPct: num(l.gstPct)!,
         taxablePaise: l.taxablePaise, cgstPaise: l.cgstPaise, sgstPaise: l.sgstPaise, igstPaise: l.igstPaise, totalPaise: l.totalPaise,
-        batches: l.allocations.map((a) => ({ batchNo: a.batch.batchNo, expiryDate: ymd(a.batch.expiryDate), qty: num(a.qty)! })),
+        batches: l.allocations.length || !l.reportedBatchNo
+          ? l.allocations.map((a) => ({ batchNo: a.batch.batchNo, expiryDate: ymd(a.batch.expiryDate), qty: num(a.qty)! }))
+          : [{ batchNo: l.reportedBatchNo, expiryDate: ymd(l.reportedExpiry), qty: num(l.qty)! }],
       })),
       totals: {
         grossPaise: s.grossPaise, discountPaise: s.discountPaise, taxablePaise: s.taxablePaise, cgstPaise: s.cgstPaise, sgstPaise: s.sgstPaise,

@@ -4,7 +4,8 @@ export type Paise = number;
 const inr = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 2 });
 const inrWhole = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
 
-export const rupeesToPaise = (rupees: number): Paise => Math.round(rupees * 100);
+/** Rupees with up to 2 decimals to paise, without float drift (1.005 → 101, not 100). */
+export const rupeesToPaise = (rupees: number): Paise => Math.round(Math.round(rupees * 1000) / 10);
 
 /** ₹1,23,456.50 with Indian lakh/crore digit grouping. */
 export const formatINR = (paise: Paise): string => inr.format(paise / 100);

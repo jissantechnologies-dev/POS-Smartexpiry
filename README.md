@@ -2,7 +2,7 @@
 
 Smart retail POS and grocery expiry management for Indian supermarkets, grocery shops and households.
 
-**Current phase:** 6 · Retail POS (billing, GST invoices, split payments, returns and credit notes, shifts, PIN sign-in, offline billing and sync).
+**Current phase:** 7 · Integration engine (signed bill import from an existing POS, idempotency, item matching and a mapping queue, retries and dead letters, signed webhooks, a monitor, and an integration kit for POS vendors).
 Design reference: [docs/phase-1/smartexpiry-phase1.html](docs/phase-1/smartexpiry-phase1.html).
 
 ## Repository layout
@@ -10,9 +10,10 @@ Design reference: [docs/phase-1/smartexpiry-phase1.html](docs/phase-1/smartexpir
 ```
 apps/
   api/            NestJS 12 API (ESM). Auth, RBAC guard, tenancy, stores, staff, platform admin,
-                  product master, GST rates, catalogue, batches, stock ledger, FEFO, expiry watch.
-  web/            React + Vite + Tailwind v4. Tenancy, products and expiry screens use the API;
-                  dashboards and POS still use sample data.
+                  product master, GST rates, catalogue, batches, stock ledger, FEFO, expiry watch,
+                  purchasing, POS, integration engine (BullMQ workers run in-process for now).
+  web/            React + Vite + Tailwind v4 PWA: retailer portal, till, integration monitor.
+                  Dashboards still use sample data.
 packages/
   db/             Prisma 7 schema, migrations (incl. row-level security), RLS context helper, dev seed
   shared/         Domain rules shared by web, API and mobile: money, GST, expiry/FEFO, reminders,
@@ -20,9 +21,11 @@ packages/
                   barcodes (GTIN check digits, GS1 batch/expiry strings, weighing-scale labels)
 infra/            Docker Compose: Postgres 17 + Redis 7
 docs/phase-1/     SRS and system design
+docs/integration-guide.md   For POS vendors: signing, payload, idempotency, webhooks
+examples/sample-connector/  Zero-dependency bill sender and webhook receiver
 ```
 
-Coming in later phases: `apps/worker` (BullMQ), `apps/mobile` (Expo).
+Coming in later phases: `apps/worker` (BullMQ workers split out of the API), `apps/mobile` (Expo).
 
 ## Run it
 
@@ -91,6 +94,7 @@ every one uses the password `SmartExpiry@2026`. Till PINs: Ravi `2580`, Lakshmi 
 | Returns, Phase 6 | At the till, **Return (F9)** → `KRM-T1-000003` → return an item to the shelf or write it off. As Ravi, a manager approves with their PIN (Lakshmi `1357`). A credit note `KRM-CN-…` prints. |
 | Manager, Phase 6 | **Invoices**: yesterday's 8 bills (one B2B, one offline with a price-change issue, one partly returned); reprint, or send the e-bill (the SMS link is in the API log; it opens at `/bill/…`). **Shifts**: yesterday's closed ₹50 short. **Tills**: rename or turn off. **Customers**: by mobile. Close a shift at the till with a cash count to see the variance. |
 | Super Admin, Phase 4 | **Product master**: review products retailers propose. **GST rates**: add a rate from a future date; the current one closes the day before. |
+| Retailer Admin, Phase 7 (karthik@annapoorna.in) | **POS integration**: the seeded *GoFrugal* connection has 6 bills; about two minutes after the API starts, 4 are imported, 1 waits for mapping (Aavin milk) and 1 has failed (Maggi qty 1.5). **Issue key** → copy the key and secret → run the sample connector (`examples/sample-connector`, see its README) with the receiver as the webhook. **Item mapping** → map Aavin milk → the waiting bills go through. **Bills received** → open the failed one → see why. **Invoices** shows imported bills with an *Imported* badge. |
 | Shopper | "Shoppers" tab → mobile `98450 12345` → the code is shown on screen in development. |
 | New retailer | **Register your business** → "Fill with sample details" → verify the mobile with the on-screen code. |
 
@@ -112,12 +116,18 @@ API docs (OpenAPI) are at http://localhost:3000/docs.
 | Alerts | `GET /alerts?status=open\|all&storeId=` · `POST /alerts/scan` · `POST /alerts/:id/acknowledge` · windows set by `PATCH /tenant/settings {alertWindows}` |
 | POS tills | `GET/POST /pos/terminals` (plan limit) · `POST /pos/terminals/:id/pair` (returns the device token once) · `PATCH /pos/terminals/:id` · `GET /pos/terminals/:id/session` · `POST /pos/terminals/:id/blocks` (500 invoice numbers) · `GET /pos/snapshot?storeId=` · `GET /pos/customers/lookup?mobile=` · `PUT /pos/pin` · `GET /pos/terminal/staff` and `POST /auth/pin` (with `x-terminal-token`) |
 | Sales | `POST /pos/sales` (client UUID, idempotent; 422 `TOTAL_MISMATCH`, `PAYMENT_INVALID`, `EXPIRED_BATCH`) · `POST /pos/sync` (offline bills: created, replayed or rejected; problems become sync issues) · `GET /sales` · `GET /sales/:id` · `POST /sales/:id/ebill` · `GET /sales/customers` · public `GET /public/bills/:token` |
+| Integration API (for POS vendors; HMAC-signed, no session) | `POST /integrations/transactions` (202, 200 duplicate, 409 `IDEMPOTENCY_CONFLICT`; `Idempotency-Key` required) · `GET /integrations/transactions?externalTxnId=|importId=` · `GET /integrations/products?code=` · `GET /integrations/health`. Guide: [docs/integration-guide.md](docs/integration-guide.md) |
+| Integration monitor | `GET/POST /integrations/connections` (key and secret shown once) · `PATCH /integrations/connections/:id` · `POST /integrations/connections/:id/rotate` `/:id/ping` · `GET /integrations/imports` `/imports/:id` · `POST /integrations/imports/replay` · `GET /integrations/mappings` · `POST /integrations/mappings/:id` (map or ignore; retries waiting bills) · `GET /integrations/deliveries` · `POST /integrations/deliveries/:id/replay` |
 | Returns & shifts | `POST /pos/returns` (credit note, restock or write-off, manager PIN for cashiers) · `GET/POST /pos/shifts` · `GET /pos/shifts/:id` · `POST /pos/shifts/:id/close` · `GET /pos/sync-issues` · `POST /pos/sync-issues/:id/resolve` |
 
 All under `/api/v1`. Errors are RFC 9457 problem details with a stable `code` (e.g. `PLAN_LIMIT`, `TENANT_PENDING`).
 
 ## Known limits of this phase
 
+- Imported bills create sales only. Returns and edits stay in the source POS (an imported sale can't be returned here), and linking an imported customer to their household app waits for Phase 8.
+- Connection secrets are sealed with a key derived from `JWT_SECRET`; changing `JWT_SECRET` means rotating every connection's key. Seeded connections have no key until one is issued.
+- The webhook address check resolves DNS when sending, so a host that changes its answer between check and connect (DNS rebinding) isn't fully excluded; outbound egress filtering closes this in production.
+- Integration workers (BullMQ) run inside the API process; a separate worker service comes with Phase 9. A sweeper re-queues anything the queue lost, so Redis can be emptied without losing bills. On Upstash's free plan BullMQ's polling uses part of the daily command allowance.
 - Linking a till customer to their household app waits for the consent flow in Phase 8; the till only looks customers up by mobile.
 - Sale and sync calls use the cashier's session, not the till's device token; the invoice number must still come from that till's reserved block.
 - The till downloads the whole store catalogue on each refresh rather than changes since the last one; fine for a few thousand items.
@@ -128,7 +138,7 @@ All under `/api/v1`. Errors are RFC 9457 problem details with a stable `code` (e
 - Customer-side tables (household, consent) get their own row-level policies in Phase 8.
 - Managed Postgres (Neon/Supabase) needs the runtime role created with a password, and the owner role must be
   able to bypass RLS for the two `SECURITY DEFINER` functions. Covered in the Phase 11 deployment runbook.
-- The Vercel demo (smartexpiry-demo.vercel.app) runs Phase 5 until the Phase 6 migration is applied to Neon and both apps are redeployed (see `docs/deploy-demo.md`).
+- The Vercel demo (smartexpiry-demo.vercel.app) runs Phase 6 until the Phase 7 migration is applied to Neon and both apps are redeployed (see `docs/deploy-demo.md`). No new environment variables are needed; the queue uses `REDIS_URL`.
 - Alerts are scanned by a timer inside the API (`ALERT_SCAN_MINUTES`, default 15) and when the alerts list is
   opened; the BullMQ worker takes this over in Phase 9, along with push, email and digest notifications for `alert.raised`.
   The outbox is written but not yet relayed.
@@ -136,5 +146,5 @@ All under `/api/v1`. Errors are RFC 9457 problem details with a stable `code` (e
   against receipts, and there are no supplier returns or payments yet. The POS sells against FEFO.
 - A stock count lists the batches on hand at that location when it starts; a batch found that wasn't
   expected can be added through the API (`PATCH /counts/:id/lines`) but not yet from the count screen.
-- Product images (`image_key`) and a bulk catalogue import come with the integration engine (Phase 7).
+- Product images (`image_key`) and a bulk catalogue import are not built yet; the integration engine imports bills, not catalogues.
 - GST rates in the sample data are illustrative and must be validated by a chartered accountant before commercial use.

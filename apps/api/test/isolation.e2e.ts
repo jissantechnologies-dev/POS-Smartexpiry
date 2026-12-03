@@ -125,6 +125,28 @@ describe("in the database, as the runtime role", () => {
     await expect(withContext(db, { platform: true }, (tx) => tx.auditLog.updateMany({ data: { action: "x" } }))).rejects.toThrow(/permission denied/);
   });
 
+  it("forces row-level security on every table that holds tenant data", async () => {
+    // A new table with a tenant_id column but no policy fails here, not in production.
+    const open = await db.$queryRaw<{ table: string }[]>`
+      SELECT c.relname AS table FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public' AND c.relkind = 'r' AND NOT (c.relrowsecurity AND c.relforcerowsecurity)
+        AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped)`;
+    // refresh_tokens is the one exception by design: its tenant_id is the session's active business,
+    // rows hold only token hashes, and they're looked up by hash before any tenant context exists.
+    expect(open.map((r) => r.table)).toEqual(["refresh_tokens"]);
+  });
+
+  it("keeps integration keys, bills and mappings inside their tenant (Phase 7)", async () => {
+    const counts = (ctx: Parameters<typeof withContext>[1]) => withContext(db, ctx, async (tx) => ({
+      connections: await tx.integrationConnection.count(), imports: await tx.importedTransaction.count(),
+    }));
+    expect(await counts({})).toEqual({ connections: 0, imports: 0 });
+    expect(await counts({ tenantId: freshTenantId })).toEqual({ connections: 0, imports: 0 });
+    expect((await counts({ tenantId: annaTenantId })).imports).toBeGreaterThan(0);
+    // A received bill can't be rewritten after the fact, even by its own tenant.
+    await expect(withContext(db, { tenantId: annaTenantId }, (tx) => tx.importedTransaction.updateMany({ data: { payload: {} } }))).rejects.toThrow(/permission denied/);
+  });
+
   it("doesn't leak context between pooled transactions", async () => {
     await withContext(db, { tenantId: annaTenantId }, (tx) => tx.store.count());
     const after = await withContext(db, {}, (tx) => tx.store.count());

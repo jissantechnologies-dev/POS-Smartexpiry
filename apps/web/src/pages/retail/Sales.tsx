@@ -92,12 +92,13 @@ function Invoices({ storeId }: { storeId: string }) {
                     <span className="ml-2 inline-flex gap-1">
                       {s.b2b && <Badge tone="info">B2B</Badge>}
                       {s.offline && <Badge>Offline</Badge>}
+                      {s.source === "IMPORT" && <Badge tone="info">Imported</Badge>}
                       {s.returns > 0 && <Badge tone="warn">Returned</Badge>}
                       {s.openIssues > 0 && <Badge tone="bad">Check</Badge>}
                     </span>
                   </td>
                   <td className="px-4 py-2.5 text-ink-700">{fmtDateTime(s.billedAt)}</td>
-                  <td className="px-4 py-2.5">{s.store.code} {s.terminal}<span className="block text-xs text-ink-500">{s.cashier ?? "—"}</span></td>
+                  <td className="px-4 py-2.5">{s.store.code} {s.terminal ?? ""}<span className="block text-xs text-ink-500">{s.terminal ? s.cashier ?? "—" : "From your POS"}</span></td>
                   <td className="px-4 py-2.5 font-mono text-xs">{s.customerMobile ?? ""}</td>
                   <td className="px-4 py-2.5 text-xs">{s.methods.map((m) => PAYMENT_LABEL[m]).join(" + ")}</td>
                   <td className="px-4 py-2.5 text-right font-semibold tabular">{formatINR(s.totalPaise)}</td>
@@ -122,7 +123,7 @@ function InvoiceDetail({ id, onClose }: { id: string; onClose: () => void }) {
   const [note, setNote] = useState<{ doc: InvoiceDoc; cn: InvoiceDoc["returns"][number] } | null>(null);
   const doc = sale.data;
   const print = (s: PaperSize) => { setSize(s); setTimeout(() => printDocument(s), 50); };
-  const canReturn = doc && can("sales.refund") && doc.lines.some((l) => l.qty > l.returnedQty);
+  const canReturn = doc && doc.source !== "IMPORT" && can("sales.refund") && doc.lines.some((l) => l.qty > l.returnedQty);
 
   if (note) return <CreditNoteDialog doc={note.doc} cn={note.cn} onClose={() => setNote(null)} />;
   if (returning && doc) {

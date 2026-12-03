@@ -38,7 +38,7 @@ export interface InvoiceDoc {
   id: string; invoiceNo: string; billedAt: string; offline: boolean; kind: "B2B" | "B2C";
   seller: { legalName: string; storeName: string; storeCode: string; address: string | null; city: string; pincode: string | null; stateCode: string; gstin: string | null };
   buyer: { gstin: string | null; name: string | null; mobile: string | null };
-  supplyState: string; terminal: string; cashier: string | null;
+  supplyState: string; terminal: string | null; cashier: string | null; source?: "POS" | "IMPORT";
   lines: {
     id: string; lineNo: number; name: string; hsnCode: string | null; uom: Uom; qty: number; returnedQty: number; mrpPaise: number | null; unitPaise: number;
     discountPaise: number; gstPct: number; taxablePaise: number; cgstPaise: number; sgstPaise: number; igstPaise: number; totalPaise: number;
@@ -58,7 +58,7 @@ export interface InvoiceDoc {
   pending?: boolean;
 }
 export interface SaleRow {
-  id: string; invoiceNo: string; billedAt: string; store: { id: string; code: string }; terminal: string; totalPaise: number; customerMobile: string | null;
+  id: string; invoiceNo: string; billedAt: string; store: { id: string; code: string }; terminal: string | null; source: "POS" | "IMPORT"; totalPaise: number; customerMobile: string | null;
   b2b: boolean; offline: boolean; lines: number; returns: number; openIssues: number; methods: PaymentMethod[]; cashier: string | null;
 }
 export interface ShiftReport {

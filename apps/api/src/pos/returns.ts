@@ -94,8 +94,9 @@ export class ReturnsService {
   async create(dto: ReturnDto) {
     const tenantId = tenantIdOrThrow();
     const p = currentStaff();
-    const head = await this.db.tx((tx) => tx.sale.findUnique({ where: { id: dto.saleId }, select: { storeId: true } }));
+    const head = await this.db.tx((tx) => tx.sale.findUnique({ where: { id: dto.saleId }, select: { storeId: true, source: true } }));
     if (!head) throw Problems.notFound("Invoice");
+    if (head.source === "IMPORT") throw new AppError(409, "IMPORTED_SALE", "This bill came from your other POS. Record the return in that POS.");
     assertStoreInScope(head.storeId, "pos.bill");
 
     // Approval: managers refund on their own authority; a cashier needs a manager's PIN.

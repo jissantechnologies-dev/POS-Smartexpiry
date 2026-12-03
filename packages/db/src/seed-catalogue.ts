@@ -96,6 +96,8 @@ const ANNAPOORNA: Record<string, SeedListing> = {
   milk: { price: 28, mrp: 28, cost: 25, batches: [["TZ2611C", 2, { RSP: 30 }]] },
   maggi: { price: 56, mrp: 56, cost: 46, batches: [["MG25K05", 200, { RSP: 40, GDP: 25 }]] },
   salt: { price: 27, mrp: 28, cost: 22, batches: [["TS2510", 640, { RSP: 50 }]] },
+  oil: { price: 165, mrp: 180, cost: 147, batches: [["FS2509", 160, { RSP: 20, GDP: 15 }]] },
+  tomato: { price: 40, cost: 27, batches: [["LOT-1202", 5, { RSP: 35 }]] },
 };
 
 async function seedListings(tx: Tx, tenantId: string, listings: Record<string, SeedListing>, products: Map<string, { id: string; shelf: number }>, actorId: string) {

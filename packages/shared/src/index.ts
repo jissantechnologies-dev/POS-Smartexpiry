@@ -8,3 +8,4 @@ export * from "./barcode.js";
 export * from "./catalogue.js";
 export * from "./inventory.js";
 export * from "./pos.js";
+export * from "./integration.js";

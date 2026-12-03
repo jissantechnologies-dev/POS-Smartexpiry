@@ -24,6 +24,7 @@ import { SettingsPage, StoresAndStaff, SubscriptionPage } from "./pages/retail/B
 import Pos from "./pages/Pos";
 import Bill from "./pages/Bill";
 import Sales, { Customers } from "./pages/retail/Sales";
+import Integrations from "./pages/retail/Integrations";
 import CustomerWireframes from "./pages/CustomerWireframes";
 import ComingSoon from "./pages/ComingSoon";
 
@@ -94,6 +95,7 @@ const router = createBrowserRouter([
       { path: "invoices", element: <RequireRole roles={RETAIL_ROLES} permission="sales.read"><Sales /></RequireRole> },
       { path: "customers", element: <RequireRole roles={RETAIL_ROLES} permission="sales.read"><Customers /></RequireRole> },
       { path: "alerts", element: <RequireRole roles={RETAIL_ROLES} permission="alerts.read"><Alerts /></RequireRole> },
+      { path: "integrations", element: <RequireRole roles={RETAIL_ROLES} permission="integrations.manage"><Integrations /></RequireRole> },
       { path: "*", element: <ComingSoon /> },
     ],
   },

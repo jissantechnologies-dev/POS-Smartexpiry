@@ -59,7 +59,9 @@ export type Permission =
   // retail POS (Phase 6): pos.bill covers billing and own shift; these are for managers
   | "sales.read"
   | "sales.refund"
-  | "terminals.manage";
+  | "terminals.manage"
+  // integration engine (Phase 7): connections, keys, imports, item mapping, webhooks
+  | "integrations.manage";
 
 export const ROLE_PERMISSIONS: Record<StaffRole, readonly Permission[]> = {
   SUPER_ADMIN: [
@@ -72,7 +74,7 @@ export const ROLE_PERMISSIONS: Record<StaffRole, readonly Permission[]> = {
     "catalogue.read", "catalogue.manage", "products.propose", "batches.manage", "stock.read",
     "suppliers.read", "suppliers.manage", "purchases.create", "purchases.approve", "goods.receive",
     "stock.adjust", "transfers.manage", "counts.manage", "alerts.read",
-    "sales.read", "sales.refund", "terminals.manage",
+    "sales.read", "sales.refund", "terminals.manage", "integrations.manage",
   ],
   // Store-scoped: what they can see and manage is limited to their assigned store(s).
   STORE_MANAGER: [

@@ -127,7 +127,7 @@ describe("catalogue", () => {
     expect(item("Amul Taaza").stock).toBe(70);
     const krmMilk = (await krm.get("/catalogue")).body.find((c: any) => c.id === item("Amul Taaza").id);
     expect(krmMilk.stock).toBe(40);
-    expect((await anna.get("/catalogue")).body).toHaveLength(3);
+    expect((await anna.get("/catalogue")).body).toHaveLength(5); // milk, maggi, salt + oil and tomato for the Phase 7 GoFrugal demo
   });
 
   it("checks prices and audits price changes", async () => {

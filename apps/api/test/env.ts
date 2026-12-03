@@ -16,5 +16,9 @@ export const TEST_ENV = {
   RATE_LIMIT: "off",
   ALERT_SCAN_MINUTES: "0",
   COOKIE_SECURE: "false",
+  // Integration engine: no background sweeps (tests drive the queue), retry delays in milliseconds.
+  INTEGRATION_SWEEP_SECONDS: "0",
+  INTEGRATION_RETRY_SCALE: "0.001",
+  QUEUE_PREFIX: "se-test",
 };
 Object.assign(process.env, TEST_ENV);

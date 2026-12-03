@@ -1,0 +1,27 @@
+[
+  {
+    "externalTxnId": "DEMO-RSP-001",
+    "storeCode": "RSP",
+    "customer": { "mobile": "+919845012345" },
+    "lines": [
+      { "gtin": "8901262150040", "name": "Amul Taaza Toned Milk 500 ml", "qty": 2, "unitPrice": 28, "gstPct": 0 },
+      { "itemCode": "GF-VEG-01", "name": "Tomato", "qty": 0.75, "unitPrice": 40 }
+    ]
+  },
+  {
+    "externalTxnId": "DEMO-RSP-002",
+    "storeCode": "RSP",
+    "lines": [
+      { "gs1": "(01)08901058000290(17)270331(10)MG25K05", "name": "Maggi Masala 280 g", "qty": 1, "unitPrice": 56 },
+      { "itemCode": "GF-3007", "name": "Tata Salt 1 kg", "qty": 1, "unitPrice": 27 }
+    ]
+  },
+  {
+    "externalTxnId": "DEMO-RSP-003",
+    "storeCode": "RSP",
+    "lines": [
+      { "itemCode": "GF-9001", "name": "Aavin Toned Milk 500 ml", "qty": 2, "unitPrice": 24, "gstPct": 0, "batch": "AV1205", "expiry": "2026-12-06" },
+      { "itemCode": "GF-1001", "name": "Amul Taaza Toned Milk 500 ml", "qty": 1, "unitPrice": 28 }
+    ]
+  }
+]

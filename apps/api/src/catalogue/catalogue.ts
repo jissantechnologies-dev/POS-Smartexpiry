@@ -15,6 +15,7 @@ import {
   StockLedger, addDays, assertStoreInScope, emit, fieldError, loadTaxRates, num, scopedStores, tenantIdOrThrow, toDate, todayIst, ymd,
 } from "./common.js";
 import { serializeProduct } from "./products.js";
+import { WebhooksService } from "../integrations/webhooks.js";
 
 const trim = ({ value }: { value: unknown }) => (typeof value === "string" ? value.trim() : value);
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -100,7 +101,7 @@ const locationScope = (stores: string[] | null): Prisma.LocationWhereInput => (s
 
 @Injectable()
 export class CatalogueService {
-  constructor(private readonly db: DbService, private readonly audit: AuditService, private readonly ledger: StockLedger) {}
+  constructor(private readonly db: DbService, private readonly audit: AuditService, private readonly ledger: StockLedger, private readonly webhooks: WebhooksService) {}
 
   private storeFilter(storeId: string | undefined, permission: "stock.read" | "batches.manage" = "stock.read"): string[] | null {
     if (storeId) { assertStoreInScope(storeId, permission); return [storeId]; }
@@ -290,7 +291,7 @@ export class CatalogueService {
     const p = currentStaff();
     const tenantId = tenantIdOrThrow();
     const stores = scopedStores("batches.manage");
-    return this.db.tx(async (tx) => {
+    const out = await this.db.tx(async (tx) => {
       const batch = await tx.batch.findUnique({ where: { id: batchId }, include: { stock: { include: { location: true } } } });
       if (!batch) throw Problems.notFound("Batch");
       if (stores && !batch.stock.some((s) => stores.includes(s.location.storeId))) throw Problems.forbidden("This batch isn't stocked at your store.");
@@ -310,8 +311,14 @@ export class CatalogueService {
       await emit(tx, tenantId, "batch.expiry_corrected", {
         batchId, tenantProductId: batch.tenantProductId, batchNo: batch.batchNo, from, to: dto.expiryDate, reason: dto.reason, actorId: p.userId,
       });
-      return { id: batchId, expiryDate: dto.expiryDate, previous: from };
+      // Connected POS systems hear about it too (Phase 7).
+      const deliveries = await this.webhooks.recordForTenant(tx, tenantId, "batch.expiry_corrected", {
+        batchId, batchNo: batch.batchNo, tenantProductId: batch.tenantProductId, from, to: dto.expiryDate, reason: dto.reason,
+      });
+      return { result: { id: batchId, expiryDate: dto.expiryDate, previous: from }, deliveries };
     });
+    await this.webhooks.send(out.deliveries, tenantId);
+    return out.result;
   }
 
   /** Expiry watch: stocked batches expiring within N days, plus already-expired ones still on hand. */
