@@ -10,6 +10,8 @@ import { hash } from "@node-rs/argon2";
 import { createPrismaClient, withContext, type Tx } from "./index.js";
 import { seedCatalogue } from "./seed-catalogue.js";
 import { seedInventory } from "./seed-inventory.js";
+import { DEMO_PINS, seedPos } from "./seed-pos.js";
+import { PLANS, type PlanCode } from "@smartexpiry/shared";
 import type { HostingTier, Offering, RoleCode, TenantStatus } from "./generated/client.js";
 
 export const DEMO_PASSWORD = "SmartExpiry@2026";
@@ -113,10 +115,10 @@ async function seedTenant(tx: Tx, t: SeedTenant, passwordHash: string, approver:
       legalName: t.legalName, gstin: gstin(t.state, t.pan), pan: t.pan, offering: t.offering, hostingTier: t.tier,
       status: t.status, city: t.city, contactName: t.contact.name, contactEmail: t.contact.email, contactPhone: t.contact.phone,
       createdAt: created, approvedAt: live ? new Date(created.getTime() + DAY) : null, approvedBy: live ? approver : null,
-      settings: { invoiceFormat: "{STORE}/{FY}/{SEQ:6}", rounding: "NEAREST_RUPEE", fefo: "WARN", offlineHours: 24 },
+      settings: { invoiceFormat: "{STORE}-{TERMINAL}-{SEQ:6}", rounding: "NEAREST_RUPEE", fefo: "WARN", offlineHours: 72 },
       subscription: {
         create: {
-          plan: t.plan, storeLimit: t.storeLimit, userLimit: t.userLimit, pricePaise: t.pricePaise,
+          plan: t.plan, storeLimit: t.storeLimit, userLimit: t.userLimit, pricePaise: t.pricePaise, terminalLimit: PLANS[t.plan as PlanCode].terminalLimit,
           trialEndsAt: t.tier === "PILOT" ? new Date(Date.now() + 90 * DAY) : null,
           currentPeriodEnd: t.tier === "PILOT" ? null : new Date(Date.now() + 18 * DAY),
         },
@@ -153,7 +155,7 @@ export async function seed(url: string, opts: { quiet?: boolean } = {}) {
 
   await withContext(prisma, { platform: true }, async (tx) => {
     // Children first. audit_logs is append-only for the API role; the owner may clear it in dev.
-    await tx.$executeRawUnsafe("TRUNCATE alerts, stock_count_lines, stock_counts, stock_transfer_lines, stock_transfers, stock_adjustment_lines, stock_adjustments, goods_receipt_lines, goods_receipts, purchase_order_lines, purchase_orders, suppliers, doc_sequences, outbox, stock_movements, stock_levels, batches, tenant_products, products, tax_rates, audit_logs, refresh_tokens, user_roles, locations, stores, subscriptions, tenants, users, customers RESTART IDENTITY CASCADE");
+    await tx.$executeRawUnsafe("TRUNCATE sync_issues, payments, sale_return_lines, sale_returns, sale_allocations, sale_lines, sales, shifts, invoice_blocks, terminals, alerts, stock_count_lines, stock_counts, stock_transfer_lines, stock_transfers, stock_adjustment_lines, stock_adjustments, goods_receipt_lines, goods_receipts, purchase_order_lines, purchase_orders, suppliers, doc_sequences, outbox, stock_movements, stock_levels, batches, tenant_products, products, tax_rates, audit_logs, refresh_tokens, user_roles, locations, stores, subscriptions, tenants, users, customers RESTART IDENTITY CASCADE");
 
     const superAdmin = await tx.user.create({
       data: { id: randomUUID(), name: "Ananya Rao", email: "ananya@smartexpiry.in", mobile: "+919800000001", passwordHash, mobileVerifiedAt: new Date(), emailVerifiedAt: new Date() },
@@ -163,6 +165,7 @@ export async function seed(url: string, opts: { quiet?: boolean } = {}) {
     for (const t of TENANTS) await seedTenant(tx, t, passwordHash, superAdmin.id);
     await seedCatalogue(tx, superAdmin.id);
     await seedInventory(tx, gstin);
+    await seedPos(tx, (pin) => hash(pin, { algorithm: 2 }));
 
     await tx.customer.create({ data: { mobile: "+919845012345", name: "Priya Menon", mobileVerifiedAt: new Date() } });
   }, { timeout: 60_000 });
@@ -173,6 +176,7 @@ export async function seed(url: string, opts: { quiet?: boolean } = {}) {
   }));
   if (!opts.quiet) console.log(`Seeded ${counts.tenants} tenants, ${counts.stores} stores, ${counts.users} staff users, ${counts.products} products, ${counts.batches} batches.`);
   if (!opts.quiet) console.log(`Demo password for every staff login: ${DEMO_PASSWORD}`);
+  if (!opts.quiet) console.log(`Till PINs: ${Object.entries(DEMO_PINS).map(([e, p]) => `${e.split("@")[0]} ${p}`).join(", ")}`);
   await prisma.$disconnect();
 }
 

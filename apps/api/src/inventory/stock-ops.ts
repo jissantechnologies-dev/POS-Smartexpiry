@@ -86,7 +86,7 @@ export class StockOpsService {
   constructor(private readonly db: DbService, private readonly audit: AuditService, private readonly ledger: StockLedger) {}
 
   /** Posts an adjustment document and its ledger movements. Used by adjustments, wastage and counts. */
-  private async post(
+  async postAdjustment(
     tx: Tx, tenantId: string, store: { id: string; code: string }, kind: "ADJUSTMENT" | "WASTAGE" | "COUNT", reason: AdjustmentReason,
     lines: { batchId: string; locationId: string; qty: number; unitCostPaise: number }[], note: string | null, refType = "ADJ",
   ) {
@@ -126,7 +126,7 @@ export class StockOpsService {
         return { batchId: l.batchId, locationId: l.locationId, qty: round3(l.qty), unitCostPaise: unitCost(b) };
       });
       const kind = WASTAGE_REASONS.includes(dto.reason) ? "WASTAGE" : "ADJUSTMENT";
-      const res = await this.post(tx, tenantId, store, kind, dto.reason, lines, dto.note || null);
+      const res = await this.postAdjustment(tx, tenantId, store, kind, dto.reason, lines, dto.note || null);
       await this.audit.write(tx, { tenantId, action: `stock.${kind.toLowerCase()}`, entity: "stock_adjustment", entityId: res.id, after: { ...res, reason: dto.reason, lines } });
       return { ...res, kind };
     });
@@ -349,7 +349,7 @@ export class StockOpsService {
         if (delta < 0) delta = -Math.min(-delta, await stockAt(tx, l.batchId, c.locationId));
         if (delta !== 0) lines.push({ batchId: l.batchId, locationId: c.locationId, qty: delta, unitCostPaise: unitCost(l.batch) });
       }
-      const adj = lines.length ? await this.post(tx, tenantId, c.store, "COUNT", "COUNT_VARIANCE", lines, c.number, "CNT") : null;
+      const adj = lines.length ? await this.postAdjustment(tx, tenantId, c.store, "COUNT", "COUNT_VARIANCE", lines, c.number, "CNT") : null;
       if (adj) await tx.stockCount.update({ where: { id }, data: { adjustmentId: adj.id } });
       await this.audit.write(tx, { tenantId, action: "count.post", entity: "stock_count", entityId: id, after: { variances: lines.length, valuePaise: adj?.valuePaise ?? 0 } });
       return { id, status: "POSTED", variances: lines.length, valuePaise: adj?.valuePaise ?? 0, adjustmentNumber: adj?.number ?? null };

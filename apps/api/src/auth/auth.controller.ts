@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Inject, Post, Req, Res } from "@nestjs/common";
+import { Body, Controller, Get, Headers, HttpCode, Inject, Post, Req, Res } from "@nestjs/common";
 import { ApiBearerAuth, ApiCookieAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { Throttle } from "@nestjs/throttler";
 import type { Request, Response } from "express";
@@ -6,7 +6,7 @@ import { CONFIG, type AppConfig } from "../config.js";
 import { requestContext, type Principal, type StaffPrincipal } from "../common/context.js";
 import { Problems } from "../common/problem.js";
 import { AllowInactiveTenant, Audience, CurrentPrincipal, Public } from "./decorators.js";
-import { LoginDto, OtpRequestDto, OtpVerifyDto, PasswordResetDto, SwitchTenantDto } from "./auth.dto.js";
+import { LoginDto, PinLoginDto, OtpRequestDto, OtpVerifyDto, PasswordResetDto, SwitchTenantDto } from "./auth.dto.js";
 import { AuthService } from "./auth.service.js";
 import { PrincipalService } from "./principal.service.js";
 import { TokensService, type IssuedSession } from "./tokens.service.js";
@@ -47,6 +47,13 @@ export class AuthController {
   @ApiOperation({ summary: "Staff sign-in with email or mobile and password" })
   async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: Response) {
     return this.respond(res, await this.auth.login(dto.login, dto.password));
+  }
+
+  @Public() @Post("pin") @HttpCode(200)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ApiOperation({ summary: "Cashier sign-in with a PIN on a paired till (x-terminal-token header)" })
+  async pin(@Body() dto: PinLoginDto, @Headers("x-terminal-token") token: string | undefined, @Res({ passthrough: true }) res: Response) {
+    return this.respond(res, await this.auth.pinLogin(token, dto.userId, dto.pin));
   }
 
   @Public() @Post("refresh") @HttpCode(200)

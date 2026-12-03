@@ -55,7 +55,11 @@ export type Permission =
   | "stock.adjust"
   | "transfers.manage"
   | "counts.manage"
-  | "alerts.read";
+  | "alerts.read"
+  // retail POS (Phase 6): pos.bill covers billing and own shift; these are for managers
+  | "sales.read"
+  | "sales.refund"
+  | "terminals.manage";
 
 export const ROLE_PERMISSIONS: Record<StaffRole, readonly Permission[]> = {
   SUPER_ADMIN: [
@@ -68,11 +72,13 @@ export const ROLE_PERMISSIONS: Record<StaffRole, readonly Permission[]> = {
     "catalogue.read", "catalogue.manage", "products.propose", "batches.manage", "stock.read",
     "suppliers.read", "suppliers.manage", "purchases.create", "purchases.approve", "goods.receive",
     "stock.adjust", "transfers.manage", "counts.manage", "alerts.read",
+    "sales.read", "sales.refund", "terminals.manage",
   ],
   // Store-scoped: what they can see and manage is limited to their assigned store(s).
   STORE_MANAGER: [
     "tenant.read", "stores.read", "users.read", "users.manage", "pos.bill", "catalogue.read", "batches.manage", "stock.read",
     "suppliers.read", "purchases.create", "purchases.approve", "goods.receive", "stock.adjust", "transfers.manage", "counts.manage", "alerts.read",
+    "sales.read", "sales.refund", "terminals.manage",
   ],
   CASHIER: ["tenant.read", "stores.read", "pos.bill", "catalogue.read", "stock.read"],
   // Raises orders and moves stock, but can't approve purchase orders (segregation of duties).

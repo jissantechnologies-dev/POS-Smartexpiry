@@ -1,7 +1,7 @@
 {
   "name": "smartexpiry",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "SmartExpiry - Smart Retail POS & Grocery Expiry Management",
   "scripts": {
     "infra:up": "docker compose -f infra/docker-compose.yml up -d --wait",

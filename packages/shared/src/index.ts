@@ -7,3 +7,4 @@ export * from "./plans.js";
 export * from "./barcode.js";
 export * from "./catalogue.js";
 export * from "./inventory.js";
+export * from "./pos.js";

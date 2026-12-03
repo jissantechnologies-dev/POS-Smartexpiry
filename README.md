@@ -2,7 +2,7 @@
 
 Smart retail POS and grocery expiry management for Indian supermarkets, grocery shops and households.
 
-**Current phase:** 4 · Product & batch (product master, GST table, catalogue, batches, stock ledger, FEFO).
+**Current phase:** 6 · Retail POS (billing, GST invoices, split payments, returns and credit notes, shifts, PIN sign-in, offline billing and sync).
 Design reference: [docs/phase-1/smartexpiry-phase1.html](docs/phase-1/smartexpiry-phase1.html).
 
 ## Repository layout
@@ -52,7 +52,7 @@ Use `127.0.0.1`, not `localhost`, in database URLs: Prisma's engine resolves `lo
 5. The guard reloads the user's roles and tenant status on every request, so removing a role, suspending a
    business or signing out takes effect immediately, not when the 15-minute access token expires.
 
-Phase 4 and 5 tables follow the same rules (Phase 5 receipts and adjustments are append-only too). The product master and GST table are readable by everyone; tenants may
+Phase 4, 5 and 6 tables follow the same rules (receipts, adjustments, sales, payments and credit notes are append-only; only a sale line's returned quantity and a sync issue's resolution can be updated). The product master and GST table are readable by everyone; tenants may
 only *propose* unverified products as themselves, and only the platform verifies or edits. The stock ledger
 and outbox are append-only for the runtime role, and `CHECK (qty >= 0)` backs up the ledger's guarded updates.
 
@@ -74,7 +74,7 @@ the browser. Both are refused when `NODE_ENV=production`.
 ## Preview guide
 
 Sign in at http://localhost:5173. In development the sign-in page lists the seeded accounts;
-every one uses the password `SmartExpiry@2026`.
+every one uses the password `SmartExpiry@2026`. Till PINs: Ravi `2580`, Lakshmi `1357`, Vikram `2468`.
 
 | Account | Try this |
 |---|---|
@@ -82,10 +82,14 @@ every one uses the password `SmartExpiry@2026`.
 | Pending retailer (thomas@kochifreshmart.in) | Lands on "Awaiting approval". Approve it as Super Admin, then reload. |
 | Retailer Admin (vikram@freshmartstores.in) | **Stores & staff**: add a store, add a cashier, remove a role. **Settings**, **Subscription**. |
 | Store Manager (lakshmi@freshmartstores.in) | Sees only Koramangala's staff; can add cashiers and inventory staff there only. |
-| Cashier (ravi.k@freshmartstores.in) | Lands on the POS (still sample data). **Products** and **Expiry watch** are read-only for Koramangala. |
+| Cashier (ravi.k@freshmartstores.in) | Lands on the POS. **Products** and **Expiry watch** are read-only for Koramangala. |
 | Retailer Admin, Phase 4 | **Products**: scan `8901262150040` (milk) or `(01)08906002480128(17)271231(10)MD2` (GS1: fills batch and expiry); scan `2100176012505` (1.25 kg tomato scale label). Add stock to milk with an expiry months away to see the date warning. **Expiry watch**: one expired Dahi batch, 7/15/30-day buckets, correct a date with a reason. |
 | Inventory Manager, Phase 5 (farhan@freshmartstores.in) | **Purchases**: raise a PO and send it for approval (he can't approve his own). **Inventory** → Stock on hand: write off the expired Dahi (valued at cost), move stock between locations, run a stock count. **Alerts**: low stock, 30/15/7-day near-expiry and expired-on-hand. |
 | Store Manager, Phase 5 (lakshmi@freshmartstores.in) | **Purchases**: approve Farhan's pending PO, then **Receive goods** on the approved one: scan a GS1 label to fill batch and expiry, split a line across two batches. **Inventory** → Transfers: Indiranagar's Surf transfer is in transit (Vikram receives it, or sign in as an Indiranagar manager). |
+| Store Manager, Phase 6 (lakshmi) | Open **/pos** → set this browser up as Koramangala *Counter 2* (or move *Counter 1* here). Then **Switch cashier** in the till menu → Ravi → PIN `2580`. Open a shift with a ₹2,000 float. Scan `8901262150040`, search "maggi", add a line discount and a ₹10 bill discount, mobile `98450 12345` → **Take payment (F8)**: split cash + UPI → print 80 mm or A4. Tick *Business purchase* with GSTIN `29AAGCS4410M1Z8` for a B2B invoice. **F4** holds a bill. |
+| Offline, Phase 6 | With the till open, stop the API (or DevTools → Network → Offline). Keep billing: the header turns amber and counts queued bills; numbers continue from this till's reserved block. Start the API again: bills sync, and anything that didn't add up (stock short, price changed) shows under **Invoices → Sync issues**. |
+| Returns, Phase 6 | At the till, **Return (F9)** → `KRM-T1-000003` → return an item to the shelf or write it off. As Ravi, a manager approves with their PIN (Lakshmi `1357`). A credit note `KRM-CN-…` prints. |
+| Manager, Phase 6 | **Invoices**: yesterday's 8 bills (one B2B, one offline with a price-change issue, one partly returned); reprint, or send the e-bill (the SMS link is in the API log; it opens at `/bill/…`). **Shifts**: yesterday's closed ₹50 short. **Tills**: rename or turn off. **Customers**: by mobile. Close a shift at the till with a cash count to see the variance. |
 | Super Admin, Phase 4 | **Product master**: review products retailers propose. **GST rates**: add a rate from a future date; the current one closes the day before. |
 | Shopper | "Shoppers" tab → mobile `98450 12345` → the code is shown on screen in development. |
 | New retailer | **Register your business** → "Fill with sample details" → verify the mobile with the on-screen code. |
@@ -106,22 +110,30 @@ API docs (OpenAPI) are at http://localhost:3000/docs.
 | Purchasing | `GET/POST /suppliers` · `PATCH /suppliers/:id` · `GET/POST /purchase-orders` · `GET/PATCH /purchase-orders/:id` · `POST /purchase-orders/:id/actions` (submit, approve, reject, cancel, close) · `GET/POST /goods-receipts` (against a PO or direct; 422 `DATE_WARNINGS`, 409 `OVER_RECEIPT`) · `GET /goods-receipts/:id` |
 | Stock operations | `GET /stock/on-hand` · `GET/POST /stock-adjustments` (reason codes, valued at batch cost) · `GET/POST /transfers` · `POST /transfers/:id/receive` · `GET/POST /counts` · `GET /counts/:id` · `PATCH /counts/:id/lines` · `POST /counts/:id/post` `/counts/:id/cancel` |
 | Alerts | `GET /alerts?status=open\|all&storeId=` · `POST /alerts/scan` · `POST /alerts/:id/acknowledge` · windows set by `PATCH /tenant/settings {alertWindows}` |
+| POS tills | `GET/POST /pos/terminals` (plan limit) · `POST /pos/terminals/:id/pair` (returns the device token once) · `PATCH /pos/terminals/:id` · `GET /pos/terminals/:id/session` · `POST /pos/terminals/:id/blocks` (500 invoice numbers) · `GET /pos/snapshot?storeId=` · `GET /pos/customers/lookup?mobile=` · `PUT /pos/pin` · `GET /pos/terminal/staff` and `POST /auth/pin` (with `x-terminal-token`) |
+| Sales | `POST /pos/sales` (client UUID, idempotent; 422 `TOTAL_MISMATCH`, `PAYMENT_INVALID`, `EXPIRED_BATCH`) · `POST /pos/sync` (offline bills: created, replayed or rejected; problems become sync issues) · `GET /sales` · `GET /sales/:id` · `POST /sales/:id/ebill` · `GET /sales/customers` · public `GET /public/bills/:token` |
+| Returns & shifts | `POST /pos/returns` (credit note, restock or write-off, manager PIN for cashiers) · `GET/POST /pos/shifts` · `GET /pos/shifts/:id` · `POST /pos/shifts/:id/close` · `GET /pos/sync-issues` · `POST /pos/sync-issues/:id/resolve` |
 
 All under `/api/v1`. Errors are RFC 9457 problem details with a stable `code` (e.g. `PLAN_LIMIT`, `TENANT_PENDING`).
 
 ## Known limits of this phase
 
+- Linking a till customer to their household app waits for the consent flow in Phase 8; the till only looks customers up by mobile.
+- Sale and sync calls use the cashier's session, not the till's device token; the invoice number must still come from that till's reserved block.
+- The till downloads the whole store catalogue on each refresh rather than changes since the last one; fine for a few thousand items.
+- E-bill SMS uses the console adapter; the link appears in the API log.
+- PIN sign-in, opening and closing a shift, and returns need the network; billing and printing do not.
 - Email verification and staff invite emails need the SMTP adapter (Phase 9). New staff get a temporary password from their admin.
 - SMS uses a console adapter; a DLT-registered Indian SMS provider is wired in Phase 9.
 - Customer-side tables (household, consent) get their own row-level policies in Phase 8.
 - Managed Postgres (Neon/Supabase) needs the runtime role created with a password, and the owner role must be
   able to bypass RLS for the two `SECURITY DEFINER` functions. Covered in the Phase 11 deployment runbook.
-- The Vercel demo (smartexpiry-demo.vercel.app) runs Phase 4 until the Phase 5 migration is applied to Neon and both apps are redeployed (see `docs/deploy-demo.md`).
+- The Vercel demo (smartexpiry-demo.vercel.app) runs Phase 5 until the Phase 6 migration is applied to Neon and both apps are redeployed (see `docs/deploy-demo.md`).
 - Alerts are scanned by a timer inside the API (`ALERT_SCAN_MINUTES`, default 15) and when the alerts list is
   opened; the BullMQ worker takes this over in Phase 9, along with push, email and digest notifications for `alert.raised`.
   The outbox is written but not yet relayed.
 - Purchase GST is computed tax-exclusive from the supplier's state; supplier invoices are not reconciled
-  against receipts, and there are no supplier returns or payments yet. The POS sells against FEFO in Phase 6.
+  against receipts, and there are no supplier returns or payments yet. The POS sells against FEFO.
 - A stock count lists the batches on hand at that location when it starts; a batch found that wasn't
   expected can be added through the API (`PATCH /counts/:id/lines`) but not yet from the count screen.
 - Product images (`image_key`) and a bulk catalogue import come with the integration engine (Phase 7).

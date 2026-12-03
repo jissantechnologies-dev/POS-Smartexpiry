@@ -55,3 +55,11 @@
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
 @utility no-scrollbar { scrollbar-width: none; &::-webkit-scrollbar { display: none; } }
+
+/* Printing invoices and credit notes (Phase 6): only the print layer is printed. */
+#print-layer { display: none; }
+@media print {
+  body > *:not(#print-layer) { display: none !important; }
+  #print-layer { display: block; }
+  #print-layer .invoice-paper { margin: 0; }
+}

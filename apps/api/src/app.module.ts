@@ -25,6 +25,9 @@ import { StockLedger } from "./catalogue/common.js";
 import { PurchasingController, PurchasingService } from "./inventory/purchasing.js";
 import { StockOpsController, StockOpsService } from "./inventory/stock-ops.js";
 import { AlertsController, AlertsService } from "./inventory/alerts.js";
+import { TerminalsController, TerminalsService } from "./pos/terminals.js";
+import { SalesController, SalesService } from "./pos/sales.js";
+import { PosOpsController, ReturnsService, ShiftsService, SyncIssuesService } from "./pos/returns.js";
 
 @ApiTags("health")
 @Controller("health")
@@ -37,7 +40,7 @@ class HealthController {
       this.db.prisma.$queryRaw`SELECT 1`.then(() => "ok").catch(() => "down"),
       this.redis.client.ping().then(() => "ok").catch(() => "down"),
     ]);
-    return { status: db === "ok" && redis === "ok" ? "ok" : "degraded", db, redis, version: "0.5.0" };
+    return { status: db === "ok" && redis === "ok" ? "ok" : "degraded", db, redis, version: "0.6.0" };
   }
 }
 
@@ -52,13 +55,14 @@ export class AppModule implements NestModule {
       module: AppModule,
       imports: [ThrottlerModule.forRoot({ throttlers: [{ name: "default", ttl: 60_000, limit: 120 }], skipIf: () => !config.rateLimit })],
       controllers: [HealthController, AuthController, RegistrationController, PlatformController, TenantController, CustomerController, ProductsController, CatalogueController,
-        PurchasingController, StockOpsController, AlertsController],
+        PurchasingController, StockOpsController, AlertsController, TerminalsController, SalesController, PosOpsController],
       providers: [
         { provide: CONFIG, useValue: config },
         DbService, RedisService, PasswordService, AuditService,
         TokensService, PrincipalService, ConsoleSms, OtpService, AuthService,
         RegistrationService, PlatformService, TenantService,
         ProductsService, CatalogueService, StockLedger, PurchasingService, StockOpsService, AlertsService,
+        TerminalsService, SalesService, ReturnsService, ShiftsService, SyncIssuesService,
         // Order matters: rate limit first, then authentication and authorisation.
         { provide: APP_GUARD, useClass: ThrottlerGuard },
         { provide: APP_GUARD, useClass: AuthGuard },

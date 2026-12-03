@@ -1,0 +1,11 @@
+{
+  "name": "SmartExpiry",
+  "short_name": "SmartExpiry",
+  "description": "Retail POS and expiry tracking",
+  "start_url": "/pos",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0b3d2e",
+  "theme_color": "#0f6b4f",
+  "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

@@ -194,6 +194,10 @@ model Store {
   transfersOut   StockTransfer[]   @relation("TransferFromStore")
   transfersIn    StockTransfer[]   @relation("TransferToStore")
   counts         StockCount[]
+  terminals      Terminal[]
+  shifts         Shift[]
+  sales          Sale[]
+  saleReturns    SaleReturn[]
 
   @@unique([tenantId, code])
   @@unique([tenantId, id])
@@ -216,6 +220,7 @@ model Location {
   transfersFrom   StockTransfer[]       @relation("TransferFromLocation")
   transfersTo     StockTransfer[]       @relation("TransferToLocation")
   counts          StockCount[]
+  saleAllocations SaleAllocation[]
 
   @@unique([tenantId, id])
   @@index([tenantId, storeId])
@@ -387,10 +392,11 @@ model TenantProduct {
   createdAt      DateTime @default(now()) @map("created_at")
   updatedAt      DateTime @updatedAt @map("updated_at")
 
-  product  Product             @relation(fields: [productId], references: [id])
-  batches  Batch[]
-  poLines  PurchaseOrderLine[]
-  grnLines GoodsReceiptLine[]
+  product   Product             @relation(fields: [productId], references: [id])
+  batches   Batch[]
+  poLines   PurchaseOrderLine[]
+  grnLines  GoodsReceiptLine[]
+  saleLines SaleLine[]
 
   @@unique([tenantId, productId])
   @@unique([tenantId, sku])
@@ -413,15 +419,16 @@ model Batch {
   createdAt       DateTime  @default(now()) @map("created_at")
   createdBy       String?   @map("created_by") @db.Uuid
 
-  tenantProduct TenantProduct         @relation(fields: [tenantId, tenantProductId], references: [tenantId, id])
-  stock         StockLevel[]
+  tenantProduct   TenantProduct         @relation(fields: [tenantId, tenantProductId], references: [tenantId, id])
+  stock           StockLevel[]
   /// FR-BAT-01: who supplied it (null for opening stock).
-  supplierId    String?               @map("supplier_id") @db.Uuid
-  supplier      Supplier?             @relation(fields: [tenantId, supplierId], references: [tenantId, id])
-  grnLines      GoodsReceiptLine[]
-  adjustLines   StockAdjustmentLine[]
-  transferLines StockTransferLine[]
-  countLines    StockCountLine[]
+  supplierId      String?               @map("supplier_id") @db.Uuid
+  supplier        Supplier?             @relation(fields: [tenantId, supplierId], references: [tenantId, id])
+  grnLines        GoodsReceiptLine[]
+  adjustLines     StockAdjustmentLine[]
+  transferLines   StockTransferLine[]
+  countLines      StockCountLine[]
+  saleAllocations SaleAllocation[]
 
   // Unique (tenant, product, batch no, expiry) with NULLS NOT DISTINCT is added in SQL.
   @@unique([tenantId, id])
@@ -765,4 +772,275 @@ model Alert {
 
   @@index([tenantId, status, createdAt])
   @@map("alerts")
+}
+
+// ======================================================================= Phase 6: retail POS
+
+enum PaymentMethod {
+  CASH
+  UPI
+  CARD
+}
+
+enum ShiftStatus {
+  OPEN
+  CLOSED
+}
+
+/// A billing counter (FR-POS-06/07). Paired once with a browser, which keeps the device token.
+model Terminal {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  storeId         String    @map("store_id") @db.Uuid
+  /// T1..T9, TA..TZ: part of invoice numbers (KRM-T1-000501).
+  code            String    @db.VarChar(2)
+  name            String
+  /// SHA-256 of the device token; only the browser holds the token itself.
+  deviceTokenHash String?   @unique @map("device_token_hash")
+  pairedAt        DateTime? @map("paired_at")
+  /// Next invoice number not yet reserved in a block.
+  nextInvoiceNo   Int       @default(1) @map("next_invoice_no")
+  isActive        Boolean   @default(true) @map("is_active")
+  lastSeenAt      DateTime? @map("last_seen_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  store  Store          @relation(fields: [tenantId, storeId], references: [tenantId, id])
+  blocks InvoiceBlock[]
+  shifts Shift[]
+  sales  Sale[]
+
+  @@unique([tenantId, storeId, code])
+  @@unique([tenantId, id])
+  @@map("terminals")
+}
+
+/// Invoice numbers reserved for one terminal, so it can bill offline without collisions.
+model InvoiceBlock {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  terminalId String   @map("terminal_id") @db.Uuid
+  startNo    Int      @map("start_no")
+  endNo      Int      @map("end_no")
+  issuedAt   DateTime @default(now()) @map("issued_at")
+  issuedBy   String?  @map("issued_by") @db.Uuid
+
+  terminal Terminal @relation(fields: [tenantId, terminalId], references: [tenantId, id])
+
+  @@index([tenantId, terminalId])
+  @@map("invoice_blocks")
+}
+
+/// A cashier's session at one terminal: opening float, cash count, variance (FR-POS-06).
+model Shift {
+  id                String      @id @default(uuid(7)) @db.Uuid
+  tenantId          String      @map("tenant_id") @db.Uuid
+  storeId           String      @map("store_id") @db.Uuid
+  terminalId        String      @map("terminal_id") @db.Uuid
+  cashierId         String      @map("cashier_id") @db.Uuid
+  status            ShiftStatus @default(OPEN)
+  openingFloatPaise Int         @map("opening_float_paise")
+  openedAt          DateTime    @default(now()) @map("opened_at")
+  closedAt          DateTime?   @map("closed_at")
+  closedBy          String?     @map("closed_by") @db.Uuid
+  countedCashPaise  Int?        @map("counted_cash_paise")
+  expectedCashPaise Int?        @map("expected_cash_paise")
+  variancePaise     Int?        @map("variance_paise")
+  note              String?
+
+  store    Store     @relation(fields: [tenantId, storeId], references: [tenantId, id])
+  terminal Terminal  @relation(fields: [tenantId, terminalId], references: [tenantId, id])
+  sales    Sale[]
+  payments Payment[]
+
+  // One open shift per terminal: partial unique index in SQL.
+  @@unique([tenantId, id])
+  @@index([tenantId, storeId, openedAt])
+  @@map("shifts")
+}
+
+/// A tax invoice (FR-POS-02/04). The id is generated by the till, so a replayed sync is harmless.
+model Sale {
+  id             String   @id @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  storeId        String   @map("store_id") @db.Uuid
+  terminalId     String   @map("terminal_id") @db.Uuid
+  shiftId        String?  @map("shift_id") @db.Uuid
+  invoiceNo      String   @map("invoice_no") @db.VarChar(16)
+  cashierId      String   @map("cashier_id") @db.Uuid
+  /// FR-POS-08: the customer's mobile; linked to their SmartExpiry household in Phase 8 when they consent.
+  customerMobile String?  @map("customer_mobile") @db.VarChar(13)
+  customerId     String?  @map("customer_id") @db.Uuid
+  /// B2B invoice when the buyer gives a GSTIN.
+  buyerGstin     String?  @map("buyer_gstin") @db.VarChar(15)
+  buyerName      String?  @map("buyer_name")
+  /// Place of supply (state code): store state, or the B2B buyer's.
+  supplyState    String   @map("supply_state") @db.Char(2)
+  grossPaise     Int      @map("gross_paise")
+  discountPaise  Int      @default(0) @map("discount_paise")
+  taxablePaise   Int      @map("taxable_paise")
+  cgstPaise      Int      @map("cgst_paise")
+  sgstPaise      Int      @map("sgst_paise")
+  igstPaise      Int      @map("igst_paise")
+  roundOffPaise  Int      @default(0) @map("round_off_paise")
+  totalPaise     Int      @map("total_paise")
+  changePaise    Int      @default(0) @map("change_paise")
+  billedAt       DateTime @map("billed_at")
+  syncedAt       DateTime @default(now()) @map("synced_at")
+  /// Billed while the till was offline and synced later.
+  offline        Boolean  @default(false)
+  /// POS, or IMPORT for bills from an external POS (Phase 7).
+  source         String   @default("POS")
+
+  store    Store        @relation(fields: [tenantId, storeId], references: [tenantId, id])
+  terminal Terminal     @relation(fields: [tenantId, terminalId], references: [tenantId, id])
+  shift    Shift?       @relation(fields: [tenantId, shiftId], references: [tenantId, id])
+  lines    SaleLine[]
+  payments Payment[]
+  returns  SaleReturn[]
+  issues   SyncIssue[]
+
+  @@unique([tenantId, storeId, invoiceNo])
+  @@unique([tenantId, id])
+  @@index([tenantId, billedAt])
+  @@index([tenantId, customerMobile])
+  @@map("sales")
+}
+
+model SaleLine {
+  id              String  @id @default(uuid(7)) @db.Uuid
+  tenantId        String  @map("tenant_id") @db.Uuid
+  saleId          String  @map("sale_id") @db.Uuid
+  lineNo          Int     @map("line_no")
+  tenantProductId String  @map("tenant_product_id") @db.Uuid
+  qty             Decimal @db.Decimal(12, 3)
+  mrpPaise        Int?    @map("mrp_paise")
+  unitPaise       Int     @map("unit_paise")
+  /// Line discount plus its share of any bill discount.
+  discountPaise   Int     @default(0) @map("discount_paise")
+  gstPct          Decimal @map("gst_pct") @db.Decimal(5, 2)
+  hsnCode         String? @map("hsn_code") @db.VarChar(8)
+  taxablePaise    Int     @map("taxable_paise")
+  cgstPaise       Int     @map("cgst_paise")
+  sgstPaise       Int     @map("sgst_paise")
+  igstPaise       Int     @map("igst_paise")
+  totalPaise      Int     @map("total_paise")
+  returnedQty     Decimal @default(0) @map("returned_qty") @db.Decimal(12, 3)
+
+  sale          Sale             @relation(fields: [tenantId, saleId], references: [tenantId, id])
+  tenantProduct TenantProduct    @relation(fields: [tenantId, tenantProductId], references: [tenantId, id])
+  allocations   SaleAllocation[]
+  returnLines   SaleReturnLine[]
+
+  @@unique([saleId, lineNo])
+  @@unique([tenantId, id])
+  @@map("sale_lines")
+}
+
+/// Which batches a line was taken from (FEFO), so returns go back to the same batch.
+model SaleAllocation {
+  id         String  @id @default(uuid(7)) @db.Uuid
+  tenantId   String  @map("tenant_id") @db.Uuid
+  saleLineId String  @map("sale_line_id") @db.Uuid
+  batchId    String  @map("batch_id") @db.Uuid
+  locationId String  @map("location_id") @db.Uuid
+  qty        Decimal @db.Decimal(12, 3)
+
+  saleLine SaleLine @relation(fields: [tenantId, saleLineId], references: [tenantId, id])
+  batch    Batch    @relation(fields: [tenantId, batchId], references: [tenantId, id])
+  location Location @relation(fields: [tenantId, locationId], references: [tenantId, id])
+
+  @@index([tenantId, saleLineId])
+  @@map("sale_allocations")
+}
+
+/// Tenders recorded against a sale (positive) or refunded on a credit note (negative). Not processed here.
+model Payment {
+  id            String        @id @default(uuid(7)) @db.Uuid
+  tenantId      String        @map("tenant_id") @db.Uuid
+  saleId        String?       @map("sale_id") @db.Uuid
+  returnId      String?       @map("return_id") @db.Uuid
+  shiftId       String?       @map("shift_id") @db.Uuid
+  method        PaymentMethod
+  amountPaise   Int           @map("amount_paise")
+  tenderedPaise Int?          @map("tendered_paise")
+  /// UPI UTR, or card last 4 + approval code.
+  reference     String?
+  createdAt     DateTime      @default(now()) @map("created_at")
+
+  sale       Sale?       @relation(fields: [tenantId, saleId], references: [tenantId, id])
+  saleReturn SaleReturn? @relation(fields: [tenantId, returnId], references: [tenantId, id])
+  shift      Shift?      @relation(fields: [tenantId, shiftId], references: [tenantId, id])
+
+  @@index([tenantId, shiftId])
+  @@map("payments")
+}
+
+/// A return against an invoice, issued as a credit note (FR-POS-05).
+model SaleReturn {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  storeId       String   @map("store_id") @db.Uuid
+  saleId        String   @map("sale_id") @db.Uuid
+  number        String   @db.VarChar(16)
+  shiftId       String?  @map("shift_id") @db.Uuid
+  reason        String
+  taxablePaise  Int      @map("taxable_paise")
+  cgstPaise     Int      @map("cgst_paise")
+  sgstPaise     Int      @map("sgst_paise")
+  igstPaise     Int      @map("igst_paise")
+  roundOffPaise Int      @default(0) @map("round_off_paise")
+  totalPaise    Int      @map("total_paise")
+  createdBy     String   @map("created_by") @db.Uuid
+  /// Manager who authorised a cashier's refund with their PIN.
+  approvedBy    String?  @map("approved_by") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  store    Store            @relation(fields: [tenantId, storeId], references: [tenantId, id])
+  sale     Sale             @relation(fields: [tenantId, saleId], references: [tenantId, id])
+  lines    SaleReturnLine[]
+  payments Payment[]
+
+  @@unique([tenantId, number])
+  @@unique([tenantId, id])
+  @@map("sale_returns")
+}
+
+model SaleReturnLine {
+  id           String  @id @default(uuid(7)) @db.Uuid
+  tenantId     String  @map("tenant_id") @db.Uuid
+  returnId     String  @map("return_id") @db.Uuid
+  saleLineId   String  @map("sale_line_id") @db.Uuid
+  qty          Decimal @db.Decimal(12, 3)
+  /// Back on the shelf (original batch), or written off as wastage.
+  restock      Boolean
+  taxablePaise Int     @map("taxable_paise")
+  cgstPaise    Int     @map("cgst_paise")
+  sgstPaise    Int     @map("sgst_paise")
+  igstPaise    Int     @map("igst_paise")
+  totalPaise   Int     @map("total_paise")
+
+  saleReturn SaleReturn @relation(fields: [tenantId, returnId], references: [tenantId, id])
+  saleLine   SaleLine   @relation(fields: [tenantId, saleLineId], references: [tenantId, id])
+
+  @@map("sale_return_lines")
+}
+
+/// Something about a synced bill a manager should look at (UC-04). The bill itself stands.
+model SyncIssue {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  tenantId   String    @map("tenant_id") @db.Uuid
+  storeId    String    @map("store_id") @db.Uuid
+  saleId     String    @map("sale_id") @db.Uuid
+  code       String
+  message    String
+  detail     Json      @default("{}")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  resolvedAt DateTime? @map("resolved_at")
+  resolvedBy String?   @map("resolved_by") @db.Uuid
+  resolution String?
+
+  sale Sale @relation(fields: [tenantId, saleId], references: [tenantId, id])
+
+  @@index([tenantId, resolvedAt])
+  @@map("sync_issues")
 }

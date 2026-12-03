@@ -22,6 +22,8 @@ import Alerts from "./pages/retail/Alerts";
 import RetailDashboard from "./pages/RetailDashboard";
 import { SettingsPage, StoresAndStaff, SubscriptionPage } from "./pages/retail/Business";
 import Pos from "./pages/Pos";
+import Bill from "./pages/Bill";
+import Sales, { Customers } from "./pages/retail/Sales";
 import CustomerWireframes from "./pages/CustomerWireframes";
 import ComingSoon from "./pages/ComingSoon";
 
@@ -89,11 +91,15 @@ const router = createBrowserRouter([
       { path: "expiry", element: <RequireRole roles={RETAIL_ROLES} permission="stock.read"><Expiry /></RequireRole> },
       { path: "inventory", element: <RequireRole roles={RETAIL_ROLES} permission="stock.adjust"><Inventory /></RequireRole> },
       { path: "purchases", element: <RequireRole roles={RETAIL_ROLES} permission="goods.receive"><Purchases /></RequireRole> },
+      { path: "invoices", element: <RequireRole roles={RETAIL_ROLES} permission="sales.read"><Sales /></RequireRole> },
+      { path: "customers", element: <RequireRole roles={RETAIL_ROLES} permission="sales.read"><Customers /></RequireRole> },
       { path: "alerts", element: <RequireRole roles={RETAIL_ROLES} permission="alerts.read"><Alerts /></RequireRole> },
       { path: "*", element: <ComingSoon /> },
     ],
   },
-  { path: "/pos", element: <RequireRole roles={["RETAILER_ADMIN", "STORE_MANAGER", "CASHIER"]}><Pos /></RequireRole> },
+  // The till guards itself: a paired till shows its PIN lock screen to signed-out users, and keeps billing offline.
+  { path: "/pos", element: <Pos /> },
+  { path: "/bill/:token", element: <Bill /> },
   { path: "/customer", element: <RequireRole roles={["CUSTOMER", "SUPER_ADMIN", "RETAILER_ADMIN"]}><CustomerWireframes /></RequireRole> },
   { path: "*", element: <Home /> },
 ]);
@@ -107,3 +113,8 @@ createRoot(document.getElementById("root")!).render(
     </QueryClientProvider>
   </StrictMode>,
 );
+
+// The service worker keeps the till's app shell available offline. Dev builds skip it so HMR isn't cached.
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => { navigator.serviceWorker.register("/sw.js").catch(() => undefined); });
+}

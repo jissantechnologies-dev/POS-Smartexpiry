@@ -55,3 +55,8 @@ export class PasswordResetDto {
   @IsString() @Length(12, 128, { message: "Use 12 to 128 characters." })
   newPassword: string;
 }
+
+export class PinLoginDto {
+  @ApiProperty({ format: "uuid" }) @IsUUID() userId: string;
+  @ApiProperty({ example: "2580" }) @IsString() @Length(4, 6) pin: string;
+}
