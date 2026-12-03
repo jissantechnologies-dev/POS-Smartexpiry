@@ -19,6 +19,8 @@ export interface DbContext {
   platform?: boolean;
   /** Signed-in shopper (Phase 8): household tables show only their households' rows. */
   customerId?: string | null;
+  /** The reminder and notification worker (Phase 9): reads households, writes reminders and notifications. */
+  worker?: boolean;
 }
 
 export function createPrismaClient(connectionString: string, opts: { log?: boolean } = {}): PrismaClient {
@@ -43,7 +45,8 @@ export async function withContext<T>(
         set_config('app.tenant_id', ${ctx.tenantId ?? ""}, true),
         set_config('app.user_id', ${ctx.userId ?? ""}, true),
         set_config('app.platform', ${ctx.platform ? "on" : "off"}, true),
-        set_config('app.customer_id', ${ctx.customerId ?? ""}, true)`;
+        set_config('app.customer_id', ${ctx.customerId ?? ""}, true),
+        set_config('app.worker', ${ctx.worker ? "on" : "off"}, true)`;
       return fn(tx);
     },
     { timeout: opts.timeout ?? 10_000, isolationLevel: opts.isolationLevel },

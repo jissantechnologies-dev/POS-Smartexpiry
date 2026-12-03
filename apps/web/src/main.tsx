@@ -14,6 +14,7 @@ import { ForgotPassword, TenantPending } from "./pages/Account";
 import AdminDashboard from "./pages/AdminDashboard";
 import Retailers from "./pages/admin/Retailers";
 import MasterProducts from "./pages/admin/Products";
+import AdminNotifications from "./pages/admin/Notifications";
 import Products from "./pages/retail/Products";
 import Expiry from "./pages/retail/Expiry";
 import Purchases from "./pages/retail/Purchases";
@@ -77,6 +78,8 @@ const router = createBrowserRouter([
       { path: "subscriptions", element: <Retailers view="subscriptions" /> },
       { path: "products", element: <MasterProducts view="products" /> },
       { path: "tax-rates", element: <MasterProducts view="tax" /> },
+      { path: "reminder-rules", element: <AdminNotifications view="rules" /> },
+      { path: "notifications", element: <AdminNotifications view="log" /> },
       { path: "*", element: <ComingSoon /> },
     ],
   },

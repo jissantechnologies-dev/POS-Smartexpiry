@@ -15,6 +15,7 @@ import {
 } from "@smartexpiry/shared";
 import { CONFIG, type AppConfig } from "../config.js";
 import { DbService } from "../db/db.service.js";
+import { ReminderPlanner } from "../notify/planner.js";
 import { AuditService, RedisService } from "../common/infra.js";
 import { AppError, Problems, validationException } from "../common/problem.js";
 import { currentRequest } from "../common/context.js";
@@ -141,7 +142,7 @@ function errorText(e: unknown): string {
 export class ImportsService {
   constructor(
     private readonly db: DbService, private readonly queue: IntegrationQueue, private readonly webhooks: WebhooksService,
-    private readonly ledger: StockLedger, private readonly audit: AuditService, @Inject(CONFIG) private readonly config: AppConfig,
+    private readonly ledger: StockLedger, private readonly audit: AuditService, private readonly planner: ReminderPlanner, @Inject(CONFIG) private readonly config: AppConfig,
   ) {
     queue.register("import", (id, tenantId) => this.process(id, tenantId));
   }
@@ -408,7 +409,7 @@ export class ImportsService {
       await tx.syncIssue.createMany({ data: issues.map((i) => ({ tenantId, storeId: store.id, saleId: sale.id, code: i.code, message: i.message, detail: (i.detail ?? {}) as object })) });
     }
     // The customer's household gets the items, with the reported or batch expiry, if they've consented to this retailer.
-    const householdItems = customerMobile ? await linkToHousehold(tx, sale.id) : 0;
+    const householdItems = customerMobile ? await linkToHousehold(tx, sale.id, this.planner) : 0;
     await emit(tx, tenantId, "sale.completed", {
       saleId: sale.id, storeId: store.id, invoiceNo, source: "IMPORT", customerMobile, totalPaise: t.payable, billedAt: billedAt.toISOString(),
       lines: lines.map((x, i) => ({

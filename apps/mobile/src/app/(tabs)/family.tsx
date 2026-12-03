@@ -128,7 +128,7 @@ function HouseholdCard({ h, run }: { h: Household; run: (fn: () => Promise<unkno
 
 const DAY_OPTIONS = [0, 1, 2, 3, 5, 7];
 
-/** Per-member notification settings (FR-APP-01/06). Reminders themselves are sent from Phase 9. */
+/** Per-member reminder settings (FR-APP-01/06, FR-REM-01). No days chosen means the suggested schedule. */
 function MySettings({ h, me, run }: { h: Household; me: Member; run: (fn: () => Promise<unknown>) => Promise<void> }) {
   const days = me.remindDays ?? [];
   const toggleDay = (d: number) => {
@@ -139,8 +139,11 @@ function MySettings({ h, me, run }: { h: Household; me: Member; run: (fn: () => 
   return (
     <Card>
       <H2>Your reminders for {h.name}</H2>
-      <P muted small>Remind me this many days before something expires (pick up to four). Others in the household choose their own.</P>
-      <Row wrap>{DAY_OPTIONS.map((d) => <Chip key={d} label={d === 0 ? "On the day" : d === 1 ? "1 day" : `${d} days`} active={days.includes(d)} onPress={() => toggleDay(d)} />)}</Row>
+      <P muted small>When to remind you before something expires. "Suggested" fits the item: milk the day before, rice a week or two ahead. Or pick up to four days yourself. Others in the household choose their own.</P>
+      <Row wrap>
+        <Chip label="Suggested" active={!days.length} onPress={() => { if (days.length) void run(() => patch(`/me/households/${h.id}/me`, { remindDays: [] })); }} />
+        {DAY_OPTIONS.map((d) => <Chip key={d} label={d === 0 ? "On the day" : d === 1 ? "1 day" : `${d} days`} active={days.includes(d)} onPress={() => toggleDay(d)} />)}
+      </Row>
       <Toggle label="Phone notifications" value={me.notifyPush ?? true} onChange={(v) => void run(() => patch(`/me/households/${h.id}/me`, { notifyPush: v }))} />
       <Toggle label="One morning summary" hint="Instead of a message per item" value={me.dailyDigest ?? false} onChange={(v) => void run(() => patch(`/me/households/${h.id}/me`, { dailyDigest: v }))} />
     </Card>

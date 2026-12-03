@@ -11,10 +11,11 @@ import {
   type PaymentMethod, type SyncIssueCode,
 } from "@smartexpiry/shared";
 import { DbService } from "../db/db.service.js";
+import { ReminderPlanner } from "../notify/planner.js";
 import { AppError, Problems } from "../common/problem.js";
 import { currentStaff } from "../common/context.js";
 import { Public, RequirePermissions } from "../auth/decorators.js";
-import { ConsoleSms } from "../auth/otp.service.js";
+import { SmsSender } from "../notify/channels.js";
 import { CONFIG, type AppConfig } from "../config.js";
 import { StockLedger, assertStoreInScope, emit, fieldError, loadTaxRates, num, scopedStores, tenantIdOrThrow, ymd } from "../catalogue/common.js";
 import { gstFor } from "./terminals.js";
@@ -83,9 +84,13 @@ export interface Allocation { saleLineId: string; batchId: string; locationId: s
  * shop floor before back store. Stock that isn't there is recorded as an issue, not refused: the
  * goods have already left with the customer. Live till bills refuse an expired batch instead.
  */
-/** Adds a bill to the consenting customer's household (SECURITY DEFINER; checks consent in the database). Items added. */
-export async function linkToHousehold(tx: Tx, saleId: string): Promise<number> {
+/**
+ * Adds a bill to the consenting customer's household (SECURITY DEFINER; checks consent in the database)
+ * and plans the new items' reminders in the same transaction (Phase 9). Returns the items added.
+ */
+export async function linkToHousehold(tx: Tx, saleId: string, planner: ReminderPlanner): Promise<number> {
   const [r] = await tx.$queryRaw<{ n: number }[]>`SELECT link_sale_to_household(${saleId}::uuid) AS n`;
+  if (r?.n) await planner.planOwn(tx);
   return r?.n ?? 0;
 }
 
@@ -162,7 +167,7 @@ export class BillLinks {
 @Injectable()
 export class SalesService {
   readonly links: BillLinks;
-  constructor(private readonly db: DbService, private readonly ledger: StockLedger, private readonly sms: ConsoleSms, @Inject(CONFIG) private readonly config: AppConfig) {
+  constructor(private readonly db: DbService, private readonly ledger: StockLedger, private readonly sms: SmsSender, private readonly planner: ReminderPlanner, @Inject(CONFIG) private readonly config: AppConfig) {
     this.links = new BillLinks(config.jwtSecret);
   }
 
@@ -304,7 +309,7 @@ export class SalesService {
       await tx.terminal.update({ where: { id: terminal.id }, data: { lastSeenAt: now } });
     }
     // FR-POS-08: if this number's owner has consented to this retailer, the items join their household now.
-    const householdItems = customerMobile ? await linkToHousehold(tx, sale.id) : 0;
+    const householdItems = customerMobile ? await linkToHousehold(tx, sale.id, this.planner) : 0;
     await emit(tx, tenantId, "sale.completed", {
       saleId: sale.id, storeId: store.id, invoiceNo: sale.invoiceNo, customerMobile, totalPaise: t.payable, billedAt: billedAt.toISOString(),
       lines: dto.lines.map((l, i) => ({ tenantProductId: l.tenantProductId, qty: l.qty, batches: allocations.filter((a) => a.saleLineId === lineIds[i]).map((a) => ({ batchId: a.batchId, qty: a.qty })) })),
@@ -422,8 +427,11 @@ export class SalesService {
       if (!mobile) throw fieldError("mobile", "Enter the customer's 10-digit mobile number.");
       const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { legalName: true } });
       const link = `${this.config.webOrigin[0]}/bill/${this.links.token(tenantId, id)}`;
-      // DLT-registered SMS templates come with the real SMS provider (Phase 9).
-      await this.sms.send(mobile, `Your bill ${s.invoiceNo} from ${tenant.legalName} (${s.store.name}) for Rs ${(s.totalPaise / 100).toFixed(2)}: ${link}`);
+      const amount = (s.totalPaise / 100).toFixed(2);
+      await this.sms.send(mobile, {
+        key: "ebill", vars: { invoice: s.invoiceNo, store: `${tenant.legalName} (${s.store.name})`, amount, link },
+        text: `Your bill ${s.invoiceNo} from ${tenant.legalName} (${s.store.name}) for Rs ${amount}: ${link}`,
+      });
       await emit(tx, tenantId, "sale.ebill_sent", { saleId: id, mobile });
       return { sent: true, to: `******${mobile.slice(-4)}`, link };
     });

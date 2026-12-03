@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Body, Controller, Delete, Get, HttpCode, Injectable, Param, ParseUUIDPipe, Patch, Post, Query } from "@nestjs/common";
+import { Body, Controller, Delete, Get, HttpCode, Inject, Injectable, Param, ParseUUIDPipe, Patch, Post, Query } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from "@nestjs/swagger";
 import { Type } from "class-transformer";
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min } from "class-validator";
@@ -8,6 +8,8 @@ import {
   GST_STATES, STAFF_ROLES, canGrant, isValidGstin, passwordProblem, storeScope, type StaffRole,
 } from "@smartexpiry/shared";
 import { DbService } from "../db/db.service.js";
+import { CONFIG, type AppConfig } from "../config.js";
+import { esc, MailSender } from "../notify/channels.js";
 import { AuditService, PasswordService } from "../common/infra.js";
 import { AppError, Problems } from "../common/problem.js";
 import { currentStaff } from "../common/context.js";
@@ -84,7 +86,10 @@ const fieldError = (field: string, message: string) =>
 
 @Injectable()
 export class TenantService {
-  constructor(private readonly db: DbService, private readonly audit: AuditService, private readonly passwords: PasswordService) {}
+  constructor(
+    private readonly db: DbService, private readonly audit: AuditService, private readonly passwords: PasswordService,
+    private readonly mail: MailSender, @Inject(CONFIG) private readonly config: AppConfig,
+  ) {}
 
   async profile() {
     const tenantId = tenantIdOrThrow();
@@ -241,7 +246,7 @@ export class TenantService {
     }
     const passwordHash = existing ? null : await this.passwords.hash(dto.password!);
 
-    return this.db.tx(async (tx) => {
+    const out = await this.db.tx(async (tx) => {
       await this.assertCanGrant(tx, tenantId, dto.role, storeId);
       await this.assertUserLimit(tx, tenantId, existing?.id ?? null);
       let userId = existing?.id;
@@ -258,8 +263,26 @@ export class TenantService {
         after: { role: dto.role, storeId, roleId: role.id, newLogin: !existing },
       });
       const user = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { id: true, name: true, email: true, mobile: true } });
-      return { user, roleId: role.id, existingAccount: !!existing };
+      const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { legalName: true } });
+      return { user, roleId: role.id, existingAccount: !!existing, shop: tenant.legalName };
     });
+    // Phase 9: a welcome email with where to sign in. Never the password: the admin hands that over.
+    if (out.user.email) {
+      const link = `${this.config.notify.webUrl}/login`;
+      const role = dto.role.replace(/_/g, " ").toLowerCase();
+      await this.mail.send({
+        to: out.user.email, subject: `You've been added to ${out.shop} on SmartExpiry`,
+        text: `Hello ${out.user.name},
+
+${out.shop} added you as ${role} on SmartExpiry.
+
+Sign in at ${link} with this email or your mobile number.${out.existingAccount ? " Use your existing password." : " Your admin will give you a temporary password."}
+`,
+        html: `<p>Hello ${esc(out.user.name)},</p><p>${esc(out.shop)} added you as <b>${esc(role)}</b> on SmartExpiry.</p><p><a href="${esc(link)}">Sign in</a> with this email or your mobile number. ${out.existingAccount ? "Use your existing password." : "Your admin will give you a temporary password."}</p>`,
+      }).catch(() => undefined);
+    }
+    const { shop: _shop, ...result } = out;
+    return result;
   }
 
   async grantRole(userId: string, dto: RoleGrantDto) {

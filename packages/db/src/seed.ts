@@ -13,7 +13,7 @@ import { seedInventory } from "./seed-inventory.js";
 import { DEMO_PINS, seedPos } from "./seed-pos.js";
 import { seedIntegrations } from "./seed-integrations.js";
 import { seedHouseholds } from "./seed-households.js";
-import { PLANS, type PlanCode } from "@smartexpiry/shared";
+import { DEFAULT_REMINDER_RULES, PLANS, type PlanCode } from "@smartexpiry/shared";
 import type { HostingTier, Offering, RoleCode, TenantStatus } from "./generated/client.js";
 
 export const DEMO_PASSWORD = "SmartExpiry@2026";
@@ -157,7 +157,7 @@ export async function seed(url: string, opts: { quiet?: boolean } = {}) {
 
   await withContext(prisma, { platform: true }, async (tx) => {
     // Children first. audit_logs is append-only for the API role; the owner may clear it in dev.
-    await tx.$executeRawUnsafe("TRUNCATE consent_events, expiry_changes, item_events, household_items, household_invites, household_members, retailer_consents, households, webhook_deliveries, item_mappings, imported_transactions, integration_connections, sync_issues, payments, sale_return_lines, sale_returns, sale_allocations, sale_lines, sales, shifts, invoice_blocks, terminals, alerts, stock_count_lines, stock_counts, stock_transfer_lines, stock_transfers, stock_adjustment_lines, stock_adjustments, goods_receipt_lines, goods_receipts, purchase_order_lines, purchase_orders, suppliers, doc_sequences, outbox, stock_movements, stock_levels, batches, tenant_products, products, tax_rates, audit_logs, refresh_tokens, user_roles, locations, stores, subscriptions, tenants, users, customers RESTART IDENTITY CASCADE");
+    await tx.$executeRawUnsafe("TRUNCATE staff_digests, reminder_rules, consent_events, expiry_changes, item_events, household_items, household_invites, household_members, retailer_consents, households, webhook_deliveries, item_mappings, imported_transactions, integration_connections, sync_issues, payments, sale_return_lines, sale_returns, sale_allocations, sale_lines, sales, shifts, invoice_blocks, terminals, alerts, stock_count_lines, stock_counts, stock_transfer_lines, stock_transfers, stock_adjustment_lines, stock_adjustments, goods_receipt_lines, goods_receipts, purchase_order_lines, purchase_orders, suppliers, doc_sequences, outbox, stock_movements, stock_levels, batches, tenant_products, products, tax_rates, audit_logs, refresh_tokens, user_roles, locations, stores, subscriptions, tenants, users, customers RESTART IDENTITY CASCADE");
 
     const superAdmin = await tx.user.create({
       data: { id: randomUUID(), name: "Ananya Rao", email: "ananya@smartexpiry.in", mobile: "+919800000001", passwordHash, mobileVerifiedAt: new Date(), emailVerifiedAt: new Date() },
@@ -170,6 +170,10 @@ export async function seed(url: string, opts: { quiet?: boolean } = {}) {
     await seedPos(tx, (pin) => hash(pin, { algorithm: 2 }));
     await seedIntegrations(tx, gstin);
 
+    // Reminder rules, version 1 (the migration inserts the same rows; tests may have published more).
+    await tx.reminderRule.createMany({
+      data: DEFAULT_REMINDER_RULES.map((r) => ({ id: randomUUID(), version: r.version, label: r.label, minShelfHrs: r.minShelfHrs, maxShelfHrs: r.maxShelfHrs, offsetsHrs: r.offsetsHrs })),
+    });
     await seedHouseholds(tx);
   }, { timeout: 60_000 });
 

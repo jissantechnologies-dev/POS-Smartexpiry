@@ -1,8 +1,9 @@
 import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
-import { Inject, Injectable, Logger } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
 import { CONFIG, type AppConfig } from "../config.js";
 import { RedisService } from "../common/infra.js";
 import { AppError } from "../common/problem.js";
+import { SmsSender } from "../notify/channels.js";
 
 /** Purposes anyone may request at POST /auth/otp. */
 export const OTP_PURPOSES = ["CUSTOMER_LOGIN", "REGISTER", "PASSWORD_RESET"] as const;
@@ -14,19 +15,6 @@ const MAX_ATTEMPTS = 5;
 const SENDS_PER_WINDOW = 3;
 const SEND_WINDOW_SEC = 900;
 const RESEND_GAP_SEC = 30;
-
-/** SMS adapter boundary. Phase 9 adds a real Indian SMS provider (DLT-registered template). */
-export interface SmsSender {
-  send(mobile: string, text: string): Promise<void>;
-}
-
-@Injectable()
-export class ConsoleSms implements SmsSender {
-  private readonly log = new Logger("SMS");
-  async send(mobile: string, text: string) {
-    this.log.log(`to ${mobile.slice(0, 5)}*****${mobile.slice(-2)}: ${text}`);
-  }
-}
 
 const MESSAGES: Record<OtpPurpose, (code: string) => string> = {
   CUSTOMER_LOGIN: (c) => `${c} is your SmartExpiry sign-in code. Valid for 5 minutes. Do not share it.`,
@@ -44,7 +32,7 @@ const MESSAGES: Record<OtpPurpose, (code: string) => string> = {
 export class OtpService {
   constructor(
     private readonly redis: RedisService,
-    private readonly sms: ConsoleSms,
+    private readonly sms: SmsSender,
     @Inject(CONFIG) private readonly config: AppConfig,
   ) {}
 
@@ -55,8 +43,11 @@ export class OtpService {
     return createHmac("sha256", this.config.jwtSecret).update(`${purpose}|${mobile}|${code}`).digest();
   }
 
-  /** `text` replaces the standard message (it must contain {code}), e.g. to name the store asking for consent. */
-  async issue(purpose: OtpPurpose, mobile: string, text?: string): Promise<{ expiresInSec: number; devCode?: string }> {
+  /**
+   * `custom` replaces the standard message (its text contains {code}), e.g. to name the store asking for
+   * consent; its key is the DLT template it was registered as.
+   */
+  async issue(purpose: OtpPurpose, mobile: string, custom?: { key: string; text: string; vars: Record<string, string> }): Promise<{ expiresInSec: number; devCode?: string }> {
     const r = this.redis.client;
     if (await r.exists(`otp:gap:${purpose}:${mobile}`)) {
       throw new AppError(429, "OTP_TOO_SOON", "Wait 30 seconds before asking for another code.", { retryAfterSec: RESEND_GAP_SEC });
@@ -67,7 +58,9 @@ export class OtpService {
       .set(this.key(purpose, mobile), JSON.stringify({ h: this.digest(purpose, mobile, code).toString("base64"), a: 0 }), "EX", TTL_SEC)
       .set(`otp:gap:${purpose}:${mobile}`, "1", "EX", RESEND_GAP_SEC)
       .exec();
-    await this.sms.send(mobile, text ? text.replace("{code}", code) : MESSAGES[purpose](code));
+    await this.sms.send(mobile, custom
+      ? { key: custom.key, text: custom.text.replace("{code}", code), vars: { ...custom.vars, code } }
+      : { key: `otp_${purpose.toLowerCase()}`, text: MESSAGES[purpose](code), vars: { code } });
     return { expiresInSec: TTL_SEC, ...(this.config.otpDevEcho ? { devCode: code } : {}) };
   }
 

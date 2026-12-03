@@ -11,6 +11,7 @@ import { Audience } from "../auth/decorators.js";
 import { addDays, fieldError, num, toDate, todayIst, ymd } from "../catalogue/common.js";
 import { AppError, Problems } from "../common/problem.js";
 import { DbService } from "../db/db.service.js";
+import { ReminderPlanner } from "../notify/planner.js";
 import { currentCustomer, todayDate } from "./common.js";
 
 const trim = ({ value }: { value: unknown }) => (typeof value === "string" ? value.trim() : value);
@@ -78,7 +79,7 @@ function dateProblem(date: string): string | null {
 /** Household inventory (FR-APP-02/04/05/08, UC-06). Row-level security limits every query to the caller's households. */
 @Injectable()
 export class ItemsService {
-  constructor(private readonly db: DbService) {}
+  constructor(private readonly db: DbService, private readonly planner: ReminderPlanner) {}
 
   /** The household asked for if the caller is a member of it; otherwise the one the app is open on. */
   private async household(tx: Tx, requested?: string): Promise<{ id: string; name: string }> {
@@ -137,6 +138,8 @@ export class ItemsService {
         addedBy: i.addedBy ? (people.get(i.addedBy) ?? null) : null,
         events: i.events.map((e) => ({ kind: e.kind, qty: num(e.qty), valuePaise: e.valuePaise, daysLeft: e.daysLeft, by: e.actorId ? (people.get(e.actorId) ?? null) : null, at: e.at })),
         expiryChanges: i.changes.map((c) => ({ from: ymd(c.oldDate), to: ymd(c.newDate), source: c.source, reason: c.reason, by: c.actorId ? (people.get(c.actorId) ?? null) : null, at: c.at })),
+        // Phase 9: the caller's own upcoming reminders for this item (each member has their own).
+        myReminders: (await tx.reminder.findMany({ where: { itemId: id, customerId: currentCustomer().customerId, status: "PENDING" }, orderBy: { dueAt: "asc" }, select: { dueAt: true, kind: true } })),
       };
     });
   }
@@ -192,6 +195,7 @@ export class ItemsService {
         },
       });
       await tx.itemEvent.create({ data: { itemId: item.id, householdId: h.id, kind: "ADDED", qty, valuePaise: dto.pricePaise ?? null, actorId: me } });
+      await this.planner.planOwn(tx);
       return this.view(item, new Map());
     });
   }
@@ -203,6 +207,7 @@ export class ItemsService {
       const moved = dto.storage && dto.storage !== i.storage;
       const out = await tx.householdItem.update({ where: { id }, data: { name: dto.name, qty: dto.qty, storage: dto.storage } });
       if (moved) await tx.itemEvent.create({ data: { itemId: id, householdId: i.householdId, kind: "MOVED", actorId: me } });
+      await this.planner.planOwn(tx);
       return this.view(out, await this.shops(tx));
     });
   }
@@ -226,6 +231,7 @@ export class ItemsService {
       await tx.itemEvent.create({
         data: { itemId: id, householdId: i.householdId, kind, qty: used, valuePaise: value, daysLeft: expiry ? daysUntil(expiry, todayDate()) : null, actorId: me },
       });
+      await this.planner.planOwn(tx);
       return this.view(out, await this.shops(tx));
     });
   }
@@ -237,6 +243,7 @@ export class ItemsService {
       const i = await this.active(tx, id);
       const out = await tx.householdItem.update({ where: { id }, data: { status: "REMOVED", statusAt: new Date() } });
       await tx.itemEvent.create({ data: { itemId: id, householdId: i.householdId, kind: "REMOVED", qty: i.qty, actorId: me } });
+      await this.planner.planOwn(tx);
       return this.view(out, await this.shops(tx));
     });
   }
@@ -250,6 +257,7 @@ export class ItemsService {
       if (i.status === "ACTIVE") throw new AppError(409, "ITEM_ACTIVE", "This item is already on the shelf.");
       const out = await tx.householdItem.update({ where: { id }, data: { status: "ACTIVE", statusAt: new Date() } });
       await tx.itemEvent.create({ data: { itemId: id, householdId: i.householdId, kind: "RESTORED", qty: i.qty, actorId: me } });
+      await this.planner.planOwn(tx);
       return this.view(out, await this.shops(tx));
     });
   }
@@ -265,6 +273,7 @@ export class ItemsService {
         data: { itemId: id, householdId: i.householdId, oldDate: i.expiryDate, newDate: toDate(dto.date)!, source: dto.source, reason: dto.reason ?? null, actorId: me },
       });
       await tx.itemEvent.create({ data: { itemId: id, householdId: i.householdId, kind: "EXPIRY_CHANGED", actorId: me } });
+      await this.planner.planOwn(tx);
       return this.view(out, await this.shops(tx));
     });
   }

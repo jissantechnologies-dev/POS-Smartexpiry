@@ -20,5 +20,10 @@ export const TEST_ENV = {
   INTEGRATION_SWEEP_SECONDS: "0",
   INTEGRATION_RETRY_SCALE: "0.001",
   QUEUE_PREFIX: "se-test",
+  // Reminder engine: no timers (tests run the planner and sender with a chosen clock), console providers.
+  NOTIFY_TICK_SECONDS: "0",
+  PUSH_PROVIDER: "console",
+  SMS_PROVIDER: "console",
+  SMTP_URL: "",
 };
 Object.assign(process.env, TEST_ENV);

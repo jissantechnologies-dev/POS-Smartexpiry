@@ -57,10 +57,12 @@ export default function Account() {
       </Card>
 
       <Card>
+        <LinkRow title="Reminders" sub="Time, quiet hours, phone notifications and email" to="/reminders" />
+        <LinkRow title="Messages" sub="Every reminder and message you've had" to="/inbox" />
         <LinkRow title="Linked shops" sub="Which shops may add your bills to your kitchen" to="/shops" />
         <LinkRow title="Purchase history" sub="Bills from linked shops" to="/purchases" />
         <LinkRow title="Your data" sub="Download it, consent history, delete your account" to="/privacy" />
-        <P muted small>Reminder settings are on the Family tab, for each household.</P>
+        <P muted small>Which days before expiry you're reminded is set on the Family tab, for each household.</P>
       </Card>
 
       <Button kind="secondary" title="Sign out" onPress={() => void auth.signOut()} />
@@ -68,7 +70,7 @@ export default function Account() {
   );
 }
 
-function LinkRow({ title, sub, to }: { title: string; sub: string; to: "/shops" | "/purchases" | "/privacy" }) {
+function LinkRow({ title, sub, to }: { title: string; sub: string; to: "/shops" | "/purchases" | "/privacy" | "/reminders" | "/inbox" }) {
   return (
     <Pressable accessibilityRole="link" onPress={() => router.push(to)} style={{ paddingVertical: 6 }}>
       <Row style={{ justifyContent: "space-between" }}>

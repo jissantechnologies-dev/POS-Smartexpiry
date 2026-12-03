@@ -2,7 +2,7 @@
 // Phase 3: tenancy, identity, sessions, customers and audit.
 // Phase 4: product master, GST rates, tenant catalogue, batches, stock ledger, outbox.
 // Phase 5-7: purchasing, POS, integration engine. Phase 8: households, consent.
-// Reminder tables arrive in Phase 9 (see docs/phase-1).
+// Reminder engine and notifications: Phase 9 (end of file).
 //
 // Conventions
 // - Every tenant-scoped table has tenant_id as the first column of its indexes and is
@@ -299,17 +299,27 @@ model RefreshToken {
 /// A shopper: a platform identity, not a tenant user (Phase 1 §6). Row-level security from Phase 8:
 /// visible to themselves, their household, the platform, and retailers they've consented to.
 model Customer {
-  id                 String   @id @default(uuid(7)) @db.Uuid
-  mobile             String   @unique @db.VarChar(13)
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  mobile             String    @unique @db.VarChar(13)
   name               String?
-  locale             String   @default("en-IN")
-  mobileVerifiedAt   DateTime @map("mobile_verified_at")
-  createdAt          DateTime @default(now()) @map("created_at")
+  locale             String    @default("en-IN")
+  mobileVerifiedAt   DateTime  @map("mobile_verified_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
   /// The household that purchases are linked to and the app opens on.
-  defaultHouseholdId String?  @map("default_household_id") @db.Uuid
+  defaultHouseholdId String?   @map("default_household_id") @db.Uuid
+  /// Phase 9: reminder delivery preferences (FR-REM-01). Times are India time.
+  email              String?   @db.VarChar(160)
+  emailVerifiedAt    DateTime? @map("email_verified_at")
+  remindAt           String    @default("09:00") @map("remind_at") @db.Char(5)
+  quietStart         String?   @map("quiet_start") @db.Char(5)
+  quietEnd           String?   @map("quiet_end") @db.Char(5)
+  emailReminders     Boolean   @default(false) @map("email_reminders")
 
-  memberships HouseholdMember[]
-  consents    RetailerConsent[]
+  memberships   HouseholdMember[]
+  consents      RetailerConsent[]
+  reminders     Reminder[]
+  notifications Notification[]
+  devices       DeviceToken[]
 
   @@map("customers")
 }
@@ -1256,7 +1266,8 @@ model HouseholdMember {
   /// OWNER or MEMBER
   role        String   @default("MEMBER") @db.VarChar(10)
   joinedAt    DateTime @default(now()) @map("joined_at")
-  remindDays  Int[]    @default([3, 1]) @map("remind_days")
+  /// The member's own "days before"; empty follows the reminder rules (suggested schedule).
+  remindDays  Int[]    @default([]) @map("remind_days")
   notifyPush  Boolean  @default(true) @map("notify_push")
   dailyDigest Boolean  @default(false) @map("daily_digest")
 
@@ -1332,37 +1343,40 @@ model ConsentEvent {
 
 /// FR-APP-04/05: one pack (or one batch of a purchase line) on a household's shelf.
 model HouseholdItem {
-  id           String        @id @default(uuid(7)) @db.Uuid
-  householdId  String        @map("household_id") @db.Uuid
+  id             String        @id @default(uuid(7)) @db.Uuid
+  householdId    String        @map("household_id") @db.Uuid
   /// Product master entry, when the barcode is known.
-  productId    String?       @map("product_id") @db.Uuid
-  gtin         String?       @db.Char(14)
-  name         String        @db.VarChar(200)
-  brand        String?       @db.VarChar(80)
+  productId      String?       @map("product_id") @db.Uuid
+  gtin           String?       @db.Char(14)
+  name           String        @db.VarChar(200)
+  brand          String?       @db.VarChar(80)
   /// Where it was bought, for linked purchases.
-  tenantId     String?       @map("tenant_id") @db.Uuid
-  saleId       String?       @map("sale_id") @db.Uuid
-  saleLineId   String?       @map("sale_line_id") @db.Uuid
-  batchId      String?       @map("batch_id") @db.Uuid
-  batchNo      String?       @map("batch_no") @db.VarChar(40)
-  purchasedAt  DateTime      @map("purchased_at")
+  tenantId       String?       @map("tenant_id") @db.Uuid
+  saleId         String?       @map("sale_id") @db.Uuid
+  saleLineId     String?       @map("sale_line_id") @db.Uuid
+  batchId        String?       @map("batch_id") @db.Uuid
+  batchNo        String?       @map("batch_no") @db.VarChar(40)
+  purchasedAt    DateTime      @map("purchased_at")
   /// Null means "expiry needed": no date is ever invented (design §11, rule 1).
-  expiryDate   DateTime?     @map("expiry_date") @db.Date
-  expirySource ExpirySource? @map("expiry_source")
-  qty          Decimal       @db.Decimal(12, 3)
-  uom          UnitOfMeasure @default(PCS)
-  storage      StorageArea   @default(PANTRY)
-  status       ItemStatus    @default(ACTIVE)
-  statusAt     DateTime?     @map("status_at")
+  expiryDate     DateTime?     @map("expiry_date") @db.Date
+  expirySource   ExpirySource? @map("expiry_source")
+  qty            Decimal       @db.Decimal(12, 3)
+  uom            UnitOfMeasure @default(PCS)
+  storage        StorageArea   @default(PANTRY)
+  status         ItemStatus    @default(ACTIVE)
+  statusAt       DateTime?     @map("status_at")
   /// What was paid for the quantity first added, for the waste and savings summary.
-  pricePaise   Int?          @map("price_paise")
-  addedBy      String?       @map("added_by") @db.Uuid
-  createdAt    DateTime      @default(now()) @map("created_at")
-  updatedAt    DateTime      @updatedAt @map("updated_at")
+  pricePaise     Int?          @map("price_paise")
+  addedBy        String?       @map("added_by") @db.Uuid
+  createdAt      DateTime      @default(now()) @map("created_at")
+  updatedAt      DateTime      @updatedAt @map("updated_at")
+  /// Set by a trigger whenever reminders must be (re)planned; the reminder planner clears it.
+  remindersDirty Boolean       @default(true) @map("reminders_dirty")
 
   household Household      @relation(fields: [householdId], references: [id], onDelete: Cascade)
   events    ItemEvent[]
   changes   ExpiryChange[]
+  reminders Reminder[]
 
   // Linking a sale twice adds nothing: unique (household, sale line, batch) NULLS NOT DISTINCT in SQL.
   @@index([householdId, status, expiryDate])
@@ -1406,4 +1420,139 @@ model ExpiryChange {
 
   @@index([itemId, at])
   @@map("expiry_changes")
+}
+
+// ======================================================================= Phase 9: reminder engine & notifications
+
+enum ReminderStatus {
+  PENDING
+  SENT
+  CANCELLED
+  /// Due, but the item was used, moved or redated by then (the sender's second guard, FR-REM-04).
+  SKIPPED
+}
+
+enum NotificationChannel {
+  IN_APP
+  PUSH
+  EMAIL
+}
+
+enum NotificationStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  FAILED
+  OPENED
+  /// Not sent: the member turned the channel off, or has no device or verified email.
+  SUPPRESSED
+}
+
+/// FR-REM-01: versioned rules, edited by the Super Admin. The highest version is in force.
+model ReminderRule {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  version     Int
+  label       String   @db.VarChar(60)
+  minShelfHrs Int      @map("min_shelf_hrs")
+  maxShelfHrs Int?     @map("max_shelf_hrs")
+  offsetsHrs  Int[]    @map("offsets_hrs")
+  createdBy   String?  @map("created_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@unique([version, minShelfHrs])
+  @@map("reminder_rules")
+}
+
+/// One reminder for one household member about one item. The dedupe key (item, member, rule version,
+/// days before, expiry) is unique, so the planner can run any number of times (FR-REM-02).
+model Reminder {
+  id             String         @id @default(uuid(7)) @db.Uuid
+  itemId         String         @map("item_id") @db.Uuid
+  householdId    String         @map("household_id") @db.Uuid
+  customerId     String         @map("customer_id") @db.Uuid
+  /// SCHEDULED, CATCH_UP or SNOOZE
+  kind           String         @db.VarChar(10)
+  dedupeKey      String         @unique @map("dedupe_key") @db.VarChar(160)
+  ruleVersion    Int?           @map("rule_version")
+  daysBefore     Int?           @map("days_before")
+  /// The expiry date it was planned for; the sender skips it if the item's date has changed since.
+  expiryDate     DateTime       @map("expiry_date") @db.Date
+  dueAt          DateTime       @map("due_at")
+  status         ReminderStatus @default(PENDING)
+  statusReason   String?        @map("status_reason") @db.VarChar(60)
+  sentAt         DateTime?      @map("sent_at")
+  notificationId String?        @map("notification_id") @db.Uuid
+  createdAt      DateTime       @default(now()) @map("created_at")
+
+  item     HouseholdItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  customer Customer      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([status, dueAt])
+  @@index([itemId, status])
+  @@index([customerId, status, dueAt])
+  @@map("reminders")
+}
+
+/// FR-REM-06: every message, one row per channel. Rows of one message share a group id; the IN_APP
+/// row is the customer's inbox entry.
+model Notification {
+  id            String              @id @default(uuid(7)) @db.Uuid
+  groupId       String              @map("group_id") @db.Uuid
+  customerId    String              @map("customer_id") @db.Uuid
+  householdId   String?             @map("household_id") @db.Uuid
+  itemId        String?             @map("item_id") @db.Uuid
+  kind          String              @db.VarChar(20)
+  channel       NotificationChannel
+  title         String              @db.VarChar(200)
+  body          String              @db.VarChar(1000)
+  data          Json                @default("{}")
+  provider      String?             @db.VarChar(20)
+  providerMsgId String?             @map("provider_msg_id") @db.VarChar(200)
+  status        NotificationStatus  @default(QUEUED)
+  error         String?             @db.VarChar(300)
+  attempts      Int                 @default(0)
+  createdAt     DateTime            @default(now()) @map("created_at")
+  sentAt        DateTime?           @map("sent_at")
+  deliveredAt   DateTime?           @map("delivered_at")
+  openedAt      DateTime?           @map("opened_at")
+  readAt        DateTime?           @map("read_at")
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId, channel, createdAt])
+  @@index([groupId])
+  @@index([status, channel])
+  @@index([createdAt])
+  @@map("notifications")
+}
+
+/// A phone the customer signed in on, for push. EXPO tokens go through Expo's push service (FCM/APNs);
+/// FCM tokens straight to Firebase Cloud Messaging.
+model DeviceToken {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  customerId String    @map("customer_id") @db.Uuid
+  token      String    @unique @db.VarChar(300)
+  /// EXPO or FCM
+  provider   String    @db.VarChar(10)
+  platform   String    @db.VarChar(10)
+  createdAt  DateTime  @default(now()) @map("created_at")
+  lastSeenAt DateTime  @default(now()) @map("last_seen_at")
+  /// The provider said the token is no longer valid (app uninstalled).
+  disabledAt DateTime? @map("disabled_at")
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
+  @@map("device_tokens")
+}
+
+/// Staff alert digests sent (one per user per day), so a restart doesn't email twice.
+model StaffDigest {
+  userId String   @map("user_id") @db.Uuid
+  day    DateTime @db.Date
+  sentAt DateTime @default(now()) @map("sent_at")
+  alerts Int
+
+  @@id([userId, day])
+  @@map("staff_digests")
 }

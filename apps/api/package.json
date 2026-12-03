@@ -7,6 +7,7 @@
     "build": "tsc -p tsconfig.build.json",
     "dev": "tsc-watch -p tsconfig.build.json --onSuccess \"node --env-file-if-exists=../../.env --enable-source-maps dist/main.js\"",
     "start": "node --env-file-if-exists=../../.env --enable-source-maps dist/main.js",
+    "start:worker": "node --env-file-if-exists=../../.env --enable-source-maps dist/worker.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
@@ -27,6 +28,7 @@
     "helmet": "^8.3.0",
     "ioredis": "^6.1.0",
     "jose": "^6.2.19",
+    "nodemailer": "^10.6.2",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2"
   },
@@ -36,6 +38,7 @@
     "@types/cookie-parser": "^1.4.10",
     "@types/express": "^5.0.6",
     "@types/node": "^24.19.4",
+    "@types/nodemailer": "^8.0.2",
     "@types/supertest": "^7.2.1",
     "supertest": "^7.3.2",
     "tsc-watch": "^7.2.1",

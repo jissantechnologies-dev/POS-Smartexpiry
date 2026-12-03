@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { forget, restore, setSignedOutHandler, signOut as apiSignOut, type Me } from "./api";
+import { disablePush } from "./push";
 
 interface AuthState {
   status: "loading" | "signedOut" | "signedIn";
@@ -30,7 +31,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AuthState>(() => ({
     status, me,
     signedIn: (m) => { setMe(m); setStatus("signedIn"); },
-    signOut: async () => { await apiSignOut(); reset(); },
+    signOut: async () => { await disablePush(); await apiSignOut(); reset(); },
     erased: async () => { await forget(); reset(); },
   }), [status, me, reset]);
 

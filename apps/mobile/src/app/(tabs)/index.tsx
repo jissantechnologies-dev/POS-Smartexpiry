@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { BUCKET_LABEL, INVENTORY_BUCKETS, STORAGE_AREAS, STORAGE_LABEL, expiryPhrase, type InventoryBucket, type StorageArea } from "@smartexpiry/shared";
 import { get } from "@/lib/api";
 import { fmtQty, fmtWhen } from "@/lib/format";
-import type { Item, ItemList } from "@/lib/types";
+import type { Inbox, Item, ItemList } from "@/lib/types";
 import { Button, C, Card, Chip, ErrorNote, H1, Loading, P, Row } from "@/components/ui";
 
 const TONE: Record<InventoryBucket, "red" | "amber" | "blue" | "green"> = { needs_date: "blue", expired: "red", today: "red", week: "amber", later: "green" };
@@ -16,7 +16,9 @@ export default function Kitchen() {
   const [view, setView] = useState<"ACTIVE" | "HISTORY">("ACTIVE");
   const [where, setWhere] = useState<StorageArea | "ALL">("ALL");
   const q = useQuery({ queryKey: ["items", view], queryFn: () => get<ItemList>(`/me/items?view=${view}`) });
-  useFocusEffect(useCallback(() => { void q.refetch(); }, [q.refetch]));
+  const inbox = useQuery({ queryKey: ["inbox"], queryFn: () => get<Inbox>("/me/notifications?limit=1"), refetchInterval: 60_000 });
+  useFocusEffect(useCallback(() => { void q.refetch(); void inbox.refetch(); }, [q.refetch, inbox.refetch]));
+  const unread = inbox.data?.unread ?? 0;
 
   const items = (q.data?.items ?? []).filter((i) => where === "ALL" || i.storage === where);
   const counts = STORAGE_AREAS.map((a) => [a, (q.data?.items ?? []).filter((i) => i.storage === a).length] as const);
@@ -30,6 +32,15 @@ export default function Kitchen() {
             <H1>{q.data?.household.name ?? "Your kitchen"}</H1>
             <P muted small>{view === "ACTIVE" ? `${q.data?.items.length ?? 0} items on the shelf` : "Used, thrown away or removed"}</P>
           </View>
+          <Pressable accessibilityRole="button" accessibilityLabel={unread ? `Messages, ${unread} unread` : "Messages"} onPress={() => router.push("/inbox")}
+            style={{ paddingHorizontal: 10, paddingVertical: 6 }}>
+            <Text style={{ fontSize: 22, color: C.ink }}>✉</Text>
+            {unread ? (
+              <View style={{ position: "absolute", top: 0, right: 2, minWidth: 18, height: 18, borderRadius: 9, backgroundColor: C.red, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 }}>
+                <Text style={{ color: "#fff", fontSize: 11, fontWeight: "700" }}>{unread > 99 ? "99+" : unread}</Text>
+              </View>
+            ) : null}
+          </Pressable>
           <Button small title="+ Add" onPress={() => router.push("/add")} />
         </Row>
         <Row>

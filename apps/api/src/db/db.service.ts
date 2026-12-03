@@ -46,8 +46,8 @@ export class DbService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Explicit context, for flows that run before a principal exists (sign-in, registration). */
-  as<T>(ctx: DbContext, fn: (tx: Tx) => Promise<T>): Promise<T> {
-    return withContext(this.prisma, ctx, fn);
+  as<T>(ctx: DbContext, fn: (tx: Tx) => Promise<T>, opts: { timeout?: number } = {}): Promise<T> {
+    return withContext(this.prisma, ctx, fn, opts);
   }
 
   /** Tables outside tenant and household scope (refresh tokens). RLS context is empty. */

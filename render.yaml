@@ -20,11 +20,17 @@ services:
       - key: NODE_ENV
         value: production
       - key: DEMO_MODE
-        value: "true"        # shows SMS codes on screen until a real SMS provider (Phase 9)
+        value: "true"        # shows SMS codes on screen; the demo has no SMS provider
       - key: OTP_DEV_ECHO
         value: "true"
       - key: SMS_PROVIDER
-        value: console
+        value: console       # msg91 with MSG91_AUTH_KEY and MSG91_TEMPLATES for real SMS
+      - key: PUSH_PROVIDER
+        value: console       # expo or fcm for real push
+      - key: NOTIFY_TICK_SECONDS
+        value: "60"          # reminder ticks; the free plan sleeps when idle, so reminders go out once it wakes
+      - key: WORKERS
+        value: "on"          # background work in the API process (one free service); see start:worker
       - key: COOKIE_SECURE
         value: "true"
       - key: TRUST_PROXY_HOPS

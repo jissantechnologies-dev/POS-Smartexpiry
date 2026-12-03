@@ -2,7 +2,7 @@ import { useState } from "react";
 import { View } from "react-native";
 import { Stack, useLocalSearchParams } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { EXPIRY_SOURCE_LABEL, STORAGE_AREAS, STORAGE_LABEL, expiryPhrase, formatINR, type ItemEventKind, type StorageArea } from "@smartexpiry/shared";
+import { EXPIRY_SOURCE_LABEL, SNOOZE_OPTIONS, STORAGE_AREAS, STORAGE_LABEL, expiryPhrase, formatINR, type ItemEventKind, type StorageArea } from "@smartexpiry/shared";
 import { get, patch, post, put } from "@/lib/api";
 import { fmtDate, fmtQty, fmtWhen } from "@/lib/format";
 import type { ItemDetail } from "@/lib/types";
@@ -57,6 +57,21 @@ export default function ItemScreen() {
             onConfirm={(date, source, reason) => run("date", () => put(`/me/items/${i.id}/expiry`, { date, source, reason }))} />
         ) : null}
       </Card>
+
+      {active && i.expiryDate ? (
+        <Card>
+          <H2>Your reminders</H2>
+          {i.myReminders?.length
+            ? i.myReminders.map((r, n) => <P key={n} small>{r.kind === "SNOOZE" ? "Snoozed until " : ""}{fmtWhen(r.dueAt)}</P>)
+            : <P muted small>No more reminders planned for you. Change when you're reminded on the Family tab.</P>}
+          <P muted small>Remind me later:</P>
+          <Row wrap>
+            {SNOOZE_OPTIONS.map(([key, label]) => (
+              <Chip key={key} label={busy === key ? "…" : label} onPress={() => void run(key, () => post(`/me/items/${i.id}/snooze`, { option: key }))} />
+            ))}
+          </Row>
+        </Card>
+      ) : null}
 
       <ErrorNote error={error} />
       {active ? (

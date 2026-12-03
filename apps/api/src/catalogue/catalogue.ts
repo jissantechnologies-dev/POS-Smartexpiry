@@ -7,6 +7,7 @@ import {
 import type { Prisma, Tx } from "@smartexpiry/db";
 import { checkBatchDates, expiryBucket, planFefo, resolveTaxRate, type TaxRateRow } from "@smartexpiry/shared";
 import { DbService } from "../db/db.service.js";
+import { ReminderPlanner } from "../notify/planner.js";
 import { AuditService } from "../common/infra.js";
 import { AppError, Problems } from "../common/problem.js";
 import { currentStaff } from "../common/context.js";
@@ -101,7 +102,7 @@ const locationScope = (stores: string[] | null): Prisma.LocationWhereInput => (s
 
 @Injectable()
 export class CatalogueService {
-  constructor(private readonly db: DbService, private readonly audit: AuditService, private readonly ledger: StockLedger, private readonly webhooks: WebhooksService) {}
+  constructor(private readonly db: DbService, private readonly audit: AuditService, private readonly ledger: StockLedger, private readonly webhooks: WebhooksService, private readonly planner: ReminderPlanner) {}
 
   private storeFilter(storeId: string | undefined, permission: "stock.read" | "batches.manage" = "stock.read"): string[] | null {
     if (storeId) { assertStoreInScope(storeId, permission); return [storeId]; }
@@ -307,8 +308,10 @@ export class CatalogueService {
         tenantId, action: "batch.expiry.correct", entity: "batch", entityId: batchId,
         before: { expiryDate: from }, after: { expiryDate: dto.expiryDate, reason: dto.reason },
       });
-      // Households holding this batch get the new date, with the reason in their history (Phase 8); reminders re-plan in Phase 9.
+      // Households holding this batch get the new date, with the reason in their history (Phase 8).
       const [fan] = await tx.$queryRaw<{ n: number }[]>`SELECT household_batch_expiry_corrected(${batchId}::uuid, ${dto.expiryDate}::date, ${dto.reason}) AS n`;
+      // UC-08: their reminders move to the new date now; the outbox relay tells them about it.
+      if (fan?.n) await this.planner.planOwn(tx);
       await emit(tx, tenantId, "batch.expiry_corrected", {
         batchId, tenantProductId: batch.tenantProductId, batchNo: batch.batchNo, from, to: dto.expiryDate, reason: dto.reason, actorId: p.userId,
       });

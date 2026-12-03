@@ -123,5 +123,22 @@ export async function seedHouseholds(tx: Tx) {
   });
   await tx.itemEvent.create({ data: { itemId: r.id, householdId: rahulHome, kind: "ADDED", qty: 1, actorId: rahul, at: at(1) } });
 
+  // Phase 9: Priya's reminder settings and a few days of notifications in her inbox. Reminders for
+  // everything on the shelf are planned by the API's worker when it starts (items are created "dirty").
+  await tx.customer.update({ where: { id: priya }, data: { remindAt: "08:30", quietStart: "22:00", quietEnd: "07:00" } });
+  await tx.householdMember.update({ where: { householdId_customerId: { householdId: home, customerId: arjun } }, data: { dailyDigest: true } });
+  const inbox: { kind: "REMINDER" | "DIGEST" | "EXPIRY_CORRECTED"; title: string; body: string; daysAgo: number; opened: boolean; item?: string }[] = [
+    { kind: "REMINDER", title: "Whole wheat bread expires tomorrow", body: "Use it soon, or tap to mark it used.", daysAgo: 2, opened: false },
+    { kind: "DIGEST", title: "3 items to use soon", body: "Nandini Fresh Paneer 200 g (today), Banana Robusta 1 kg (tomorrow), Mother Dairy Dahi 400 g (in 2 days)", daysAgo: 4, opened: true },
+    { kind: "REMINDER", title: "Britannia Whole Wheat Bread 400 g expires today", body: "Use it soon, or tap to mark it used.", daysAgo: 8, opened: false },
+  ];
+  for (const n of inbox) {
+    const groupId = randomUUID();
+    const sent = at(n.daysAgo, 8);
+    const common = { groupId, customerId: priya, householdId: home, kind: n.kind, title: n.title, body: n.body, data: { seeded: true }, createdAt: sent, sentAt: sent };
+    await tx.notification.create({ data: { ...common, id: randomUUID(), channel: "IN_APP", provider: "inbox", status: n.opened ? "OPENED" : "SENT", readAt: n.opened ? at(n.daysAgo, 9) : (n.daysAgo > 3 ? at(n.daysAgo, 20) : null), openedAt: n.opened ? at(n.daysAgo, 9) : null } });
+    await tx.notification.create({ data: { ...common, id: randomUUID(), channel: "PUSH", provider: "console", providerMsgId: `console-${groupId.slice(0, 8)}`, status: n.opened ? "OPENED" : "DELIVERED", deliveredAt: sent, openedAt: n.opened ? at(n.daysAgo, 9) : null } });
+  }
+
   return { linkedBills: bills.length };
 }

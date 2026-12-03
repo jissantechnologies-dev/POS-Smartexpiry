@@ -1,4 +1,4 @@
-import { Controller, Get, HttpCode, Inject, Injectable, Logger, Param, ParseUUIDPipe, Post, Query, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
+import { Controller, Get, HttpCode, Inject, Injectable, Logger, Param, ParseUUIDPipe, Post, Query } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiPropertyOptional, ApiTags } from "@nestjs/swagger";
 import { IsIn, IsOptional, IsUUID } from "class-validator";
 import type { AlertType, Tx } from "@smartexpiry/db";
@@ -28,23 +28,11 @@ const daysBetween = (from: string, to: string) => Math.round((Date.parse(to) - D
  * condition has cleared. One open alert per condition (unique index on the key).
  */
 @Injectable()
-export class AlertsService implements OnModuleInit, OnModuleDestroy {
-  private readonly log = new Logger("Alerts");
-  private timer: NodeJS.Timeout | null = null;
+export class AlertsService {
 
   constructor(private readonly db: DbService, private readonly redis: RedisService, @Inject(CONFIG) private readonly config: AppConfig) {}
 
-  onModuleInit() {
-    if (this.config.alertScanMinutes > 0) {
-      this.timer = setInterval(() => void this.scanAll().catch((e) => this.log.error(e)), this.config.alertScanMinutes * 60_000);
-      this.timer.unref();
-    }
-  }
-  onModuleDestroy() {
-    if (this.timer) clearInterval(this.timer);
-  }
-
-  /** Every active tenant. Until the worker exists (Phase 9) the API runs this on a timer. */
+  /** Every active tenant. The worker loop runs this every ALERT_SCAN_MINUTES (notify/worker.ts). */
   async scanAll() {
     const tenants = await this.db.as({ platform: true }, (tx) => tx.tenant.findMany({ where: { status: { in: ["ACTIVE", "PAST_DUE"] } }, select: { id: true } }));
     for (const t of tenants) await this.db.as({ tenantId: t.id }, (tx) => this.scan(tx, t.id));

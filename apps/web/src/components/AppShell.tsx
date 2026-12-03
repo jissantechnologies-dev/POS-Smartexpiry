@@ -24,7 +24,9 @@ export const ADMIN_NAV: NavGroup[] = [
     { to: "/admin/integrations", label: "Integrations", icon: Plug },
   ] },
   { title: "Operations", items: [
-    { to: "/admin/templates", label: "Notification templates", icon: Bell },
+    { to: "/admin/reminder-rules", label: "Reminder rules", icon: CalendarClock },
+    { to: "/admin/notifications", label: "Notifications", icon: Bell },
+    { to: "/admin/templates", label: "Message templates", icon: FileText },
     { to: "/admin/audit", label: "Audit log", icon: ScrollText },
     { to: "/admin/settings", label: "Settings", icon: Settings },
   ] },
@@ -108,7 +110,7 @@ export function AppShell({ nav, area }: { nav: NavGroup[]; area: "admin" | "reta
           </div>
         ))}
       </nav>
-      <div className="border-t border-brand-800 px-5 py-3 text-[11px] text-brand-300">v0.8 · Phase 8 · dashboards show sample data</div>
+      <div className="border-t border-brand-800 px-5 py-3 text-[11px] text-brand-300">v0.9 · Phase 9 · dashboards show sample data</div>
     </div>
   );
 

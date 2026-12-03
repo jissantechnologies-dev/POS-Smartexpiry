@@ -5,7 +5,9 @@ import { INVITE_TTL_DAYS, MAX_HOUSEHOLD_MEMBERS, normalizeIndianMobile } from "@
 import { Transform } from "class-transformer";
 import { ArrayMaxSize, IsArray, IsBoolean, IsInt, IsOptional, IsString, Length, Max, Min } from "class-validator";
 import { Audience } from "../auth/decorators.js";
-import { ConsoleSms } from "../auth/otp.service.js";
+import { SmsSender } from "../notify/channels.js";
+import { NotificationService } from "../notify/notifications.js";
+import { ReminderPlanner } from "../notify/planner.js";
 import { fieldError } from "../catalogue/common.js";
 import { AppError, Problems } from "../common/problem.js";
 import { DbService } from "../db/db.service.js";
@@ -31,7 +33,7 @@ export class InviteDto {
 /** Households and family sharing (FR-APP-06, UC-10). Row-level security limits every query to the caller's households. */
 @Injectable()
 export class HouseholdsService {
-  constructor(private readonly db: DbService, private readonly sms: ConsoleSms) {}
+  constructor(private readonly db: DbService, private readonly sms: SmsSender, private readonly planner: ReminderPlanner, private readonly notifications: NotificationService) {}
 
   async list() {
     const me = currentCustomer().customerId;
@@ -98,6 +100,7 @@ export class HouseholdsService {
         where: { householdId_customerId: { householdId: id, customerId: me } },
         data: { remindDays: days, notifyPush: dto.notifyPush, dailyDigest: dto.dailyDigest },
       });
+      await this.planner.planOwn(tx);
       return { remindDays: m.remindDays, notifyPush: m.notifyPush, dailyDigest: m.dailyDigest };
     });
   }
@@ -150,7 +153,13 @@ export class HouseholdsService {
         throw e;
       }
     });
-    await this.sms.send(mobile, `${out.inviter ?? "Someone"} invited you to share "${out.household}" on SmartExpiry. Sign in to the app with this number to accept. The invite lasts ${INVITE_TTL_DAYS} days.`);
+    const inviter = out.inviter ?? "Someone";
+    await this.sms.send(mobile, {
+      key: "household_invite", vars: { inviter, household: out.household, days: String(INVITE_TTL_DAYS) },
+      text: `${inviter} invited you to share "${out.household}" on SmartExpiry. Sign in to the app with this number to accept. The invite lasts ${INVITE_TTL_DAYS} days.`,
+    });
+    // Someone already on the app sees it in their inbox too.
+    await this.notifications.inviteSent(mobile, inviter, out.household).catch(() => undefined);
     return { id: out.inv.id, mobile: maskMobile(mobile), name: out.inv.name, expiresAt: out.inv.expiresAt };
   }
 
@@ -175,6 +184,8 @@ export class HouseholdsService {
     return this.db.tx(async (tx) => {
       try {
         const [r] = await tx.$queryRaw<{ id: string }[]>`SELECT household_accept_invite(${inviteId}::uuid) AS id`;
+        // The new member gets reminders for everything already on the shelf.
+        await this.planner.planOwn(tx);
         return { householdId: r!.id };
       } catch (e) { throw fromRaise(e); }
     });

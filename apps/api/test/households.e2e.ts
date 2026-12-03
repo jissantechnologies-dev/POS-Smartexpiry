@@ -45,7 +45,7 @@ describe("signing in from the app", () => {
     const hs = (await neha.get("/me/households")).body;
     expect(hs).toHaveLength(1);
     expect(hs[0]).toMatchObject({ name: "Neha's home", isDefault: true, isOwner: true, activeItems: 0 });
-    expect(hs[0].members[0]).toMatchObject({ isMe: true, role: "OWNER", remindDays: [3, 1] });
+    expect(hs[0].members[0]).toMatchObject({ isMe: true, role: "OWNER", remindDays: [] });
   });
 
   it("keeps staff and shoppers apart", async () => {

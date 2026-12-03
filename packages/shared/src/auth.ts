@@ -30,6 +30,8 @@ export type Permission =
   | "platform.audit.read"
   | "platform.products.manage"
   | "platform.tax.manage"
+  // Phase 9: reminder rules and the notification log
+  | "platform.notifications.manage"
   // tenant
   | "tenant.read"
   | "tenant.settings.manage"
@@ -66,7 +68,7 @@ export type Permission =
 export const ROLE_PERMISSIONS: Record<StaffRole, readonly Permission[]> = {
   SUPER_ADMIN: [
     "platform.tenants.read", "platform.tenants.manage", "platform.subscriptions.manage", "platform.audit.read",
-    "platform.products.manage", "platform.tax.manage",
+    "platform.products.manage", "platform.tax.manage", "platform.notifications.manage",
   ],
   RETAILER_ADMIN: [
     "tenant.read", "tenant.settings.manage", "subscription.read", "stores.read", "stores.manage",

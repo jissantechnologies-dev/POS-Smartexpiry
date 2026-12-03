@@ -8,17 +8,34 @@ export interface AppConfig {
   accessTtlSec: number;
   refreshTtlDays: number;
   cookieSecure: boolean;
-  smsProvider: "console";
+  /** Phase 9: Indian SMS provider. MSG91 needs DLT-registered templates (MSG91_TEMPLATES maps message keys to template ids). */
+  sms: { provider: "console" | "msg91"; msg91AuthKey: string | null; msg91Templates: Record<string, string> };
   otpDevEcho: boolean;
   /** Tests only: turns off per-IP request throttling. Login lockout and OTP limits still apply. */
   rateLimit: boolean;
   isProduction: boolean;
-  /** Client demo: production hardening, but SMS codes are shown on screen because no SMS provider exists until Phase 9. */
+  /** Client demo: production hardening, but SMS codes are shown on screen (no DLT-registered SMS sender for the demo). */
   demoMode: boolean;
   /** Proxies in front of the API (Render adds one, a Vercel rewrite another). Decides which client IP rate limits see. */
   trustProxyHops: number;
-  /** Minutes between alert scans of every tenant (0 = off; tests). The worker takes this over in Phase 9. */
+  /** Minutes between alert scans of every tenant (0 = off; tests). Runs wherever the workers run. */
   alertScanMinutes: number;
+  /**
+   * Background work (imports, webhooks, reminders, notifications, outbox, alert scans and digests) runs in
+   * this process unless WORKERS=off; then run `node dist/worker.js` as a separate service.
+   */
+  workers: boolean;
+  /** Phase 9 reminder engine and notifications. */
+  notify: {
+    /** Seconds between planner/sender/outbox passes (0 = off; tests drive them directly). */
+    tickSeconds: number;
+    push: { provider: "console" | "expo" | "fcm"; expoAccessToken: string | null; fcm: { projectId: string; clientEmail: string; privateKey: string } | null };
+    mail: { provider: "console" | "smtp"; smtpUrl: string | null; from: string };
+    /** Links in emails (the retailer portal). */
+    webUrl: string;
+    /** Staff alert digest, India time. */
+    staffDigestAt: string;
+  };
   /** Phase 7 integration engine. */
   integrations: {
     /** Run the import and webhook workers in this process (off: accept bills, process elsewhere). */
@@ -42,6 +59,19 @@ function required(name: string): string {
   return v;
 }
 
+function parseJson(raw: string | undefined, name: string): Record<string, string> {
+  if (!raw) return {};
+  try { return JSON.parse(raw) as Record<string, string>; } catch { throw new Error(`${name} must be JSON, e.g. {"otp_login":"6512..."}`); }
+}
+
+/** FCM_SERVICE_ACCOUNT: the Firebase service-account JSON, raw or base64. */
+function fcmAccount(raw: string): { projectId: string; clientEmail: string; privateKey: string } {
+  const text = raw.trim().startsWith("{") ? raw : Buffer.from(raw, "base64").toString("utf8");
+  const j = JSON.parse(text) as { project_id?: string; client_email?: string; private_key?: string };
+  if (!j.project_id || !j.client_email || !j.private_key) throw new Error("FCM_SERVICE_ACCOUNT needs project_id, client_email and private_key.");
+  return { projectId: j.project_id, clientEmail: j.client_email, privateKey: j.private_key };
+}
+
 export function loadConfig(): AppConfig {
   const isProduction = process.env.NODE_ENV === "production";
   const secret = required("JWT_SECRET");
@@ -50,6 +80,9 @@ export function loadConfig(): AppConfig {
   const demoMode = process.env.DEMO_MODE === "true";
   const otpDevEcho = process.env.OTP_DEV_ECHO === "true";
   if (isProduction && otpDevEcho && !demoMode) throw new Error("OTP_DEV_ECHO must not be enabled in production (except a DEMO_MODE environment).");
+
+  if (process.env.SMS_PROVIDER === "msg91" && !process.env.MSG91_AUTH_KEY) throw new Error("SMS_PROVIDER=msg91 needs MSG91_AUTH_KEY.");
+  if (process.env.PUSH_PROVIDER === "fcm" && !process.env.FCM_SERVICE_ACCOUNT) throw new Error("PUSH_PROVIDER=fcm needs FCM_SERVICE_ACCOUNT.");
 
   const rateLimit = process.env.RATE_LIMIT !== "off";
   if (isProduction && !rateLimit) throw new Error("RATE_LIMIT=off is not allowed in production.");
@@ -67,7 +100,27 @@ export function loadConfig(): AppConfig {
     accessTtlSec: Number(process.env.ACCESS_TOKEN_TTL_SEC ?? 900),
     refreshTtlDays: Number(process.env.REFRESH_TOKEN_TTL_DAYS ?? 30),
     cookieSecure: process.env.COOKIE_SECURE !== "false",
-    smsProvider: "console",
+    sms: {
+      provider: process.env.SMS_PROVIDER === "msg91" ? "msg91" : "console",
+      msg91AuthKey: process.env.MSG91_AUTH_KEY || null,
+      msg91Templates: parseJson(process.env.MSG91_TEMPLATES, "MSG91_TEMPLATES"),
+    },
+    workers: process.env.WORKERS !== "off",
+    notify: {
+      tickSeconds: Number(process.env.NOTIFY_TICK_SECONDS ?? 30),
+      push: {
+        provider: (["expo", "fcm"].includes(process.env.PUSH_PROVIDER ?? "") ? process.env.PUSH_PROVIDER : "console") as "console" | "expo" | "fcm",
+        expoAccessToken: process.env.EXPO_ACCESS_TOKEN || null,
+        fcm: process.env.FCM_SERVICE_ACCOUNT ? fcmAccount(process.env.FCM_SERVICE_ACCOUNT) : null,
+      },
+      mail: {
+        provider: process.env.SMTP_URL ? "smtp" : "console",
+        smtpUrl: process.env.SMTP_URL || null,
+        from: process.env.MAIL_FROM ?? "SmartExpiry <no-reply@smartexpiry.in>",
+      },
+      webUrl: (process.env.WEB_URL ?? process.env.WEB_ORIGIN?.split(",")[0] ?? "http://localhost:5173").replace(/\/$/, ""),
+      staffDigestAt: process.env.STAFF_DIGEST_AT ?? "08:00",
+    },
     otpDevEcho,
     rateLimit,
     isProduction,
@@ -75,7 +128,7 @@ export function loadConfig(): AppConfig {
     trustProxyHops: Number(process.env.TRUST_PROXY_HOPS ?? 1),
     alertScanMinutes: Number(process.env.ALERT_SCAN_MINUTES ?? 15),
     integrations: {
-      workers: process.env.INTEGRATION_WORKERS !== "off",
+      workers: process.env.WORKERS !== "off" && process.env.INTEGRATION_WORKERS !== "off",
       queuePrefix: process.env.QUEUE_PREFIX ?? "se",
       retryScale: Number(process.env.INTEGRATION_RETRY_SCALE ?? 1),
       sweepSeconds: Number(process.env.INTEGRATION_SWEEP_SECONDS ?? 60),

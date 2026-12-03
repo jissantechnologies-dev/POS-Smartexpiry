@@ -10,6 +10,7 @@ import { AuditService } from "../common/infra.js";
 import { currentStaff } from "../common/context.js";
 import { AppError, Problems } from "../common/problem.js";
 import { DbService } from "../db/db.service.js";
+import { ReminderPlanner } from "../notify/planner.js";
 import { currentCustomer, mobileHash } from "./common.js";
 
 export class GrantDto {
@@ -40,7 +41,7 @@ const retailerView = (r: RetailerRow) => ({
 /** FR-APP-07, UC-11: which shops may link bills to the household. DPDP: one purpose, logged, revocable. */
 @Injectable()
 export class ConsentsService {
-  constructor(private readonly db: DbService, private readonly audit: AuditService) {}
+  constructor(private readonly db: DbService, private readonly audit: AuditService, private readonly planner: ReminderPlanner) {}
 
   async retailers() {
     return this.db.tx(async (tx) => {
@@ -67,6 +68,7 @@ export class ConsentsService {
         await this.audit.write(tx, { tenantId: null, action: "consent.granted", entity: "retailer_consent", entityId: tenantId, after: { channel: "APP" } });
       }
       const [r] = await tx.$queryRaw<{ n: number }[]>`SELECT link_my_purchases(${tenantId}::uuid, ${dto.linkRecentDays ?? 30}::int) AS n`;
+      if (r?.n) await this.planner.planOwn(tx);
       return { tenantId, linked: true, itemsAdded: r?.n ?? 0 };
     });
   }
@@ -118,8 +120,10 @@ export class TillConsentService {
     const mobile = normalizeIndianMobile(dto.mobile);
     if (!mobile) throw fieldError("mobile", "Enter a valid 10-digit Indian mobile number.");
     const shop = await this.db.tx((tx) => tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { legalName: true } }));
-    const r = await this.otp.issue("CONSENT", mobile,
-      `{code} is your code to let ${shop.legalName} add your bills to your SmartExpiry household, for expiry reminders. Share it with the cashier only if you agree.`);
+    const r = await this.otp.issue("CONSENT", mobile, {
+      key: "otp_consent_store", vars: { store: shop.legalName },
+      text: `{code} is your code to let ${shop.legalName} add your bills to your SmartExpiry household, for expiry reminders. Share it with the cashier only if you agree.`,
+    });
     return { sent: true, ...r };
   }
 

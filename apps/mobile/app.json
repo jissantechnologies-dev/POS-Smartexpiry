@@ -3,7 +3,7 @@
     "name": "SmartExpiry",
     "slug": "smartexpiry",
     "scheme": "smartexpiry",
-    "version": "0.8.0",
+    "version": "0.9.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -34,6 +34,13 @@
           "cameraPermission": "SmartExpiry uses the camera to scan barcodes and read the dates printed on packs.",
           "recordAudioAndroid": false,
           "barcodeScannerEnabled": true
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#15803d",
+          "defaultChannel": "reminders"
         }
       ]
     ],

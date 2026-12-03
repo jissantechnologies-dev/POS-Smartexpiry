@@ -3,7 +3,7 @@ import { Queue, Worker, type ConnectionOptions } from "bullmq";
 import { CONFIG, type AppConfig } from "../config.js";
 import { DbService } from "../db/db.service.js";
 
-export type WorkKind = "import" | "delivery";
+export type WorkKind = "import" | "delivery" | "notify";
 type Handler = (id: string, tenantId: string) => Promise<void>;
 
 /** BullMQ wants plain connection options (and no per-request retry limit for its blocking calls). */
@@ -19,7 +19,7 @@ function connection(url: string): ConnectionOptions {
   };
 }
 
-const QUEUE: Record<WorkKind, string> = { import: "integration-imports", delivery: "integration-webhooks" };
+const QUEUE: Record<WorkKind, string> = { import: "integration-imports", delivery: "integration-webhooks", notify: "notifications" };
 
 /**
  * Schedules imports and webhook deliveries (FR-INT-06). The database row is the record of what
@@ -72,7 +72,7 @@ export class IntegrationQueue implements OnApplicationBootstrap, OnModuleDestroy
   onApplicationBootstrap() {
     const cfg = this.config.integrations;
     if (!cfg.workers) return;
-    for (const kind of ["import", "delivery"] as WorkKind[]) {
+    for (const kind of ["import", "delivery", "notify"] as WorkKind[]) {
       const w = new Worker(QUEUE[kind], async (job) => {
         const fn = this.handlers.get(kind);
         if (fn) await fn(job.data.id, job.data.tenantId);

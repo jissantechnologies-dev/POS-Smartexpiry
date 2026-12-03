@@ -55,7 +55,9 @@ vercel deploy --prod --yes --scope jissan --name smartexpiry-demo
 
 | Setting | Demo | Production (Phase 11) |
 |---|---|---|
-| SMS | `DEMO_MODE=true`: codes are shown on screen; nothing is sent | DLT-registered SMS provider (Phase 9); `OTP_DEV_ECHO` refused |
+| SMS | `DEMO_MODE=true`: codes are shown on screen; nothing is sent | `SMS_PROVIDER=msg91` with DLT templates; `OTP_DEV_ECHO` refused |
+| Push and email | Console providers: messages land in the inbox and the API log | `PUSH_PROVIDER=expo` or `fcm`, `SMTP_URL` |
+| Background work | In the API process (`WORKERS=on`); the free plan sleeps, so reminders go out when it wakes | A separate always-on worker (`node apps/api/dist/worker.js`) and `WORKERS=off` on the API |
 | Sign-in page | Lists the seeded demo accounts | Hidden |
 | Data | Seeded sample businesses, password `SmartExpiry@2026` | Real tenants; seed refuses to run against a remote database without `SEED_ALLOW_REMOTE=yes` |
 | Region | Singapore | India (Mumbai) for data residency |

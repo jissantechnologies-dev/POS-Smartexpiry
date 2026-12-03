@@ -39,9 +39,14 @@ export class CustomerService {
       const consentLog = await tx.consentEvent.findMany({ where: { customerId }, orderBy: { at: "asc" } });
       const shops = new Map((await tx.$queryRaw<{ tenant_id: string; name: string }[]>`SELECT tenant_id, name FROM my_retailers()`).map((r) => [r.tenant_id, r.name]));
       const purchases = await tx.$queryRaw<unknown[]>`SELECT * FROM my_purchases(200)`;
+      const inbox = await tx.notification.findMany({ where: { customerId, channel: "IN_APP" }, orderBy: { createdAt: "asc" } });
+      const devices = await tx.deviceToken.findMany({ where: { customerId }, select: { platform: true, provider: true, createdAt: true, lastSeenAt: true, disabledAt: true } });
       return {
         exportedAt: new Date().toISOString(),
-        profile: { mobile: me.mobile, name: me.name, language: me.locale, joined: me.createdAt },
+        profile: { mobile: me.mobile, name: me.name, language: me.locale, joined: me.createdAt, email: me.email, emailVerifiedAt: me.emailVerifiedAt },
+        reminderSettings: { remindAt: me.remindAt, quietStart: me.quietStart, quietEnd: me.quietEnd, emailReminders: me.emailReminders },
+        devices,
+        notifications: inbox.map((n) => ({ kind: n.kind, title: n.title, body: n.body, at: n.createdAt, readAt: n.readAt })),
         households: households.map((h) => ({
           name: h.name, yourRole: h.members[0]?.role, yourReminderDays: h.members[0]?.remindDays,
           items: h.items.map((i) => ({

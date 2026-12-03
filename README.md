@@ -2,7 +2,7 @@
 
 Smart retail POS and grocery expiry management for Indian supermarkets, grocery shops and households.
 
-**Current phase:** 8 · Customer mobile app (Expo: OTP sign-in, barcode and GS1 scanning, pack dates read on the phone and always confirmed, household inventory by expiry and by fridge/freezer/pantry, use/discard/remove, family sharing, shop-by-shop consent with purchase history, monthly waste summary, DPDP export and erasure; bills link to the household from the till with the shopper's consent).
+**Current phase:** 9 · Reminder engine & notifications (versioned reminder rules edited by Super Admin; per-member days, reminder time and quiet hours; reminders planned in the same transaction as the change that needs them and deduplicated by key; checked again when sent; per-item messages or a daily digest; in-app inbox, push through Expo or FCM, email through SMTP; snooze from the item; batch corrections tell the household; a notification log with provider ids and status; staff alert digest emails; a separate worker process; MSG91 DLT SMS).
 Design reference: [docs/phase-1/smartexpiry-phase1.html](docs/phase-1/smartexpiry-phase1.html).
 
 ## Repository layout
@@ -104,6 +104,9 @@ every one uses the password `SmartExpiry@2026`. Till PINs: Ravi `2580`, Lakshmi 
 | Retailer Admin, Phase 7 (karthik@annapoorna.in) | **POS integration**: the seeded *GoFrugal* connection has 6 bills; about two minutes after the API starts, 4 are imported, 1 waits for mapping (Aavin milk) and 1 has failed (Maggi qty 1.5). **Issue key** → copy the key and secret → run the sample connector (`examples/sample-connector`, see its README) with the receiver as the webhook. **Item mapping** → map Aavin milk → the waiting bills go through. **Bills received** → open the failed one → see why. **Invoices** shows imported bills with an *Imported* badge. |
 | Customer app, Phase 8 | `pnpm dev:app` → **w**. Sign in as Priya `98450 12345` (the code is shown in development). **Kitchen**: items by expiry: expired bread, today, this week, ghee with no date ("Expiry needed"), and bills from FreshMart. Filter by Fridge/Freezer/Pantry; open spinach → **Used some** 0.1 kg; open ghee → **Add the date** → type `Mfd 01/2026 best before 12 months` → pick → **Use this date**. **Scan** → type `010890126215004017271231108B42` (a GS1 code: Amul milk, expiry and batch fill in). **Family**: Arjun is a member and Meera (`98450 12347`) has a pending invite: sign in as her to join, or cancel it and invite someone else. **Account** → Linked shops: stop linking Annapoorna (its bills leave Purchase history; items stay), link it again; monthly summary; **Your data** → download, delete with a code. Arjun `98450 12346` shares Priya's kitchen; Rahul `98450 98765` has his own. |
 | Till consent, Phase 8 | At the till (Ravi), enter mobile `98450 98765` (Rahul) → **Text them a code to link** → read the consent text → enter the code shown in development → **Link**. Bill him: the items appear in Rahul's app. **Invoices** and **Customers** show *Linked to app*. |
+| Super Admin, Phase 9 | **Reminder rules**: version 1 is the SRS table. **Edit and publish v2**: change *8–30 days* to `5d, 1d` → Publish; every dated item is re-planned within a tick. **Notifications**: the log of every in-app, push and email message, with status, provider id and failures; reminders waiting, due in 24 h and overdue (overdue means the worker isn't running). |
+| Customer app, Phase 9 | Sign in as Priya. The envelope on **Kitchen** shows unread messages; the **inbox** has seeded reminders and a digest, plus whatever the worker sends (it runs every 30 s: items expiring today get a catch-up reminder). Open an item → **Your reminders** → *Remind me later* (this evening, tomorrow morning, in 2 days). **Account → Reminders**: reminder time, quiet hours, *Send a test*, add an email (the code is shown in development) → *Email me reminders too*; emails appear in the API log. **Family** → your days: *Suggested* follows the rules; pick days to override. On a phone build with an EAS project id (or Android FCM), notifications arrive on the phone and a tap opens the item. |
+| UC-08, Phase 9 | As Vikram, **Expiry watch** → correct the date on the Amul Butter batch Priya bought. Her and Arjun's reminders move at once, and within a tick both get a "the shop corrected the date" message. |
 | Shopper (web) | "Shoppers" tab → mobile `98450 12345` → the code is shown on screen in development. The full customer experience is the mobile app. |
 | New retailer | **Register your business** → "Fill with sample details" → verify the mobile with the on-screen code. |
 
@@ -118,6 +121,8 @@ API docs (OpenAPI) are at http://localhost:3000/docs.
 | Tenant | `GET /tenant` · `PATCH /tenant/settings` · `GET/POST /stores` · `PATCH /stores/:id` · `GET/POST /users` · `POST /users/:id/roles` · `DELETE /users/:id/roles/:roleId` · `GET /audit` |
 | Platform | `GET /admin/overview` `/admin/tenants` `/admin/tenants/:id` `/admin/audit` · `POST /admin/tenants/:id/status` · `PATCH /admin/tenants/:id/subscription` |
 | Customer app (`X-Client: app` puts the refresh token in the body) | `GET/PATCH /me` · `GET /me/export` · `POST /me/erase/code` `/me/erase` · `GET/POST /me/households` · `PATCH /me/households/:id` · `POST /me/households/:id/default` `/:id/leave` · `PATCH /me/households/:id/me` (reminder settings) · `DELETE /me/households/:id/members/:customerId` · `POST/DELETE /me/households/:id/invites` · `GET /me/invites` · `POST /me/invites/:id/accept` `/decline` · `GET/POST /me/items` · `GET/PATCH /me/items/:id` · `POST /me/items/:id/use` `/discard` `/remove` `/restore` · `PUT /me/items/:id/expiry` · `GET /me/lookup?code=` · `GET /me/summary?month=` · `GET /me/retailers` · `POST/DELETE /me/retailers/:tenantId/consent` · `GET /me/purchases` · `GET /me/consents/log` |
+| Reminders (customer) | `GET/PATCH /me/preferences` (time, quiet hours, email reminders) · `POST /me/email` `/me/email/verify` `/me/email/remove` · `POST /me/devices` `/me/devices/remove` · `GET /me/notifications` (inbox, unread) · `POST /me/notifications/read-all` `/me/notifications/test` `/me/notifications/:id/opened` · `POST /me/items/:id/snooze` · `GET /me/reminders` |
+| Reminders (Super Admin) | `GET/POST /admin/reminder-rules` (versions; publishing re-plans) · `GET /admin/notifications?channel=&status=` (log and delivery health) |
 | Till consent | `POST /pos/consents/code` · `POST /pos/consents` (the shopper reads back the SMS code) |
 | Products & GST | `GET /products/lookup?code=` (GTIN, GS1, scale label, SKU) · `GET /products/search?q=` · `POST /products` (409 `POSSIBLE_DUPLICATE` unless `confirmNew`) · `GET /tax-rates` · `GET /tax-rates/resolve?hsn=&on=` · admin: `GET /admin/products` · `PATCH /admin/products/:id` · `POST /admin/tax-rates` |
 | Catalogue & stock | `GET/POST /catalogue` · `GET/PATCH /catalogue/:id` · `POST /catalogue/:id/batches` (422 `DATE_WARNINGS` until acknowledged) · `PATCH /batches/:id/expiry` (reason, audit, outbox `batch.expiry_corrected`) · `GET /batches/expiring?withinDays=` · `GET /fefo?tenantProductId=&storeId=&qty=` · `GET /stock/movements` · `GET /stock/locations` |
@@ -135,7 +140,11 @@ All under `/api/v1`. Errors are RFC 9457 problem details with a stable `code` (e
 ## Known limits of this phase
 
 - Imported bills create sales only. Returns and edits stay in the source POS (an imported sale can't be returned here). Imported bills for a consenting shopper link to their household like till bills.
-- The app stores reminder settings, but reminders and push notifications are sent from Phase 9 (worker, FCM, SMS provider). Invite texts use the console SMS adapter.
+- Push needs a phone build: an EAS project id for Expo push (`PUSH_PROVIDER=expo`), or an Android build with Firebase for `PUSH_PROVIDER=fcm` (`FCM_SERVICE_ACCOUNT`). Expo Go and the web preview use the inbox. The demo runs console providers: messages are logged, not sent.
+- Message wording lives in code (English and Hindi). Templates editable from the admin come in Phase 10; the *Message templates* page is a placeholder.
+- Email reminders need a verified address, added in the app. A staff email isn't verified by a code yet (the seed marks them verified); staff digests go to verified addresses only.
+- SMS goes through MSG91's Flow API with DLT-approved templates (`SMS_PROVIDER=msg91`, `MSG91_TEMPLATES` maps OTP, invite and e-bill keys to template ids). Templates must be registered with the operators first; the demo stays on console.
+- Reminders go out at a whole minute set by the customer (India time). A reminder planned while the worker was down is sent late, not skipped, unless the item changed meanwhile.
 - Receipt photos read on the server (FR-INT-07, a *Should*) are deferred; pack dates are read on the phone.
 - Reading pack dates with the camera needs a development build (ML Kit); Expo Go and the web preview type the date instead.
 - App screens are in English; the language setting is stored for messages and reminders. Translations come later.
@@ -143,20 +152,18 @@ All under `/api/v1`. Errors are RFC 9457 problem details with a stable `code` (e
 - The app's web preview keeps the refresh token in localStorage; on phones it's in the keychain/keystore.
 - Connection secrets are sealed with a key derived from `JWT_SECRET`; changing `JWT_SECRET` means rotating every connection's key. Seeded connections have no key until one is issued.
 - The webhook address check resolves DNS when sending, so a host that changes its answer between check and connect (DNS rebinding) isn't fully excluded; outbound egress filtering closes this in production.
-- Integration workers (BullMQ) run inside the API process; a separate worker service comes with Phase 9. A sweeper re-queues anything the queue lost, so Redis can be emptied without losing bills. On Upstash's free plan BullMQ's polling uses part of the daily command allowance.
+- Background work (BullMQ imports, webhooks and notification delivery, reminder planning and sending, the outbox relay, alert scans, staff digests) runs inside the API by default. Run it separately with `pnpm --filter @smartexpiry/api start:worker` and `WORKERS=off` on the API. A sweeper re-queues anything the queue lost, so Redis can be emptied without losing bills. On Upstash's free plan BullMQ's polling uses part of the daily command allowance.
 - Sale and sync calls use the cashier's session, not the till's device token; the invoice number must still come from that till's reserved block.
 - The till downloads the whole store catalogue on each refresh rather than changes since the last one; fine for a few thousand items.
 - E-bill SMS uses the console adapter; the link appears in the API log.
 - PIN sign-in, opening and closing a shift, and returns need the network; billing and printing do not.
-- Email verification and staff invite emails need the SMTP adapter (Phase 9). New staff get a temporary password from their admin.
-- SMS uses a console adapter; a DLT-registered Indian SMS provider is wired in Phase 9.
+- New staff with an email get a welcome email (no password in it); their admin gives them a temporary password.
 - Customer-side tables (households, items, consents) have their own row-level policies keyed on `app.customer_id`; work that crosses between a shop and a shopper goes through narrow `SECURITY DEFINER` functions. A shop sees a shopper's name only after they consented to that shop.
 - Managed Postgres (Neon/Supabase) needs the runtime role created with a password, and the owner role must be
   able to bypass RLS for the two `SECURITY DEFINER` functions. Covered in the Phase 11 deployment runbook.
-- The Vercel demo (smartexpiry-demo.vercel.app) runs Phase 8 (see `docs/deploy-demo.md`). The mobile app isn't hosted; point a local `pnpm dev:app` at the demo API with `EXPO_PUBLIC_API_URL` (and add its origin to `WEB_ORIGIN` for the web preview).
-- Alerts are scanned by a timer inside the API (`ALERT_SCAN_MINUTES`, default 15) and when the alerts list is
-  opened; the BullMQ worker takes this over in Phase 9, along with push, email and digest notifications for `alert.raised`.
-  The outbox is written but not yet relayed.
+- The Vercel demo (smartexpiry-demo.vercel.app) runs Phase 9 (see `docs/deploy-demo.md`). The mobile app isn't hosted; point a local `pnpm dev:app` at the demo API with `EXPO_PUBLIC_API_URL` (and add its origin to `WEB_ORIGIN` for the web preview).
+- Alerts are scanned by the worker (`ALERT_SCAN_MINUTES`, default 15) and when the alerts list is opened. Staff get one email a day (`STAFF_DIGEST_AT`, default 08:00) with open alerts in their stores; there's no push for staff.
+- The outbox relay handles `batch.expiry_corrected` (customer messages); other topics are marked published until something consumes them.
 - Purchase GST is computed tax-exclusive from the supplier's state; supplier invoices are not reconciled
   against receipts, and there are no supplier returns or payments yet. The POS sells against FEFO.
 - A stock count lists the batches on hand at that location when it starts; a batch found that wasn't
