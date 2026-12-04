@@ -1,0 +1,68 @@
+# Tier 2 (shared VPS): deploys a released image tag to the server over SSH (Phase 11).
+# Manual on purpose: production releases are a decision. The tier2 environment can require a
+# reviewer (Settings -> Environments -> tier2 -> Required reviewers).
+#
+# Needs secrets on the tier2 environment:
+#   TIER2_HOST           server hostname or IP
+#   TIER2_SSH_KEY        private key whose public half is in /home/deploy/.ssh/authorized_keys
+#   TIER2_KNOWN_HOSTS    output of: ssh-keyscan -t ed25519 <host>
+#   GHCR_PULL_TOKEN      a GitHub token with read:packages, so the server can pull the private images
+name: Deploy Tier 2
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Image tag to deploy (sha-<7 chars> from CI; empty = this commit)
+        required: false
+      rollback:
+        description: Roll back to the previous release instead
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy-tier2
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: tier2
+    steps:
+      - uses: actions/checkout@v4
+      - name: Release tag
+        id: tag
+        run: |
+          t="${{ inputs.tag }}"
+          [ -n "$t" ] || t="sha-${GITHUB_SHA::7}"
+          echo "tag=$t" >> "$GITHUB_OUTPUT"
+      - name: The images for this tag exist
+        if: ${{ !inputs.rollback }}
+        run: |
+          owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for img in smartexpiry-api smartexpiry-web; do docker manifest inspect "ghcr.io/$owner/$img:${{ steps.tag.outputs.tag }}" > /dev/null; done
+      - name: SSH
+        run: |
+          install -d -m 700 ~/.ssh
+          echo "${{ secrets.TIER2_SSH_KEY }}" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
+          echo "${{ secrets.TIER2_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+      - name: Copy compose, monitoring and scripts (never .env or backup.env)
+        run: |
+          rsync -az --delete-after \
+            --exclude .env --exclude backup.env --exclude .deploy-state --exclude drills/ --exclude ci.env --exclude compose.build.yml \
+            infra/tier2/ "deploy@${{ secrets.TIER2_HOST }}:/opt/smartexpiry/"
+      - name: Deploy
+        run: |
+          ssh "deploy@${{ secrets.TIER2_HOST }}" bash -s <<EOF
+          set -euo pipefail
+          echo "${{ secrets.GHCR_PULL_TOKEN }}" | docker login ghcr.io -u "${{ github.repository_owner }}" --password-stdin > /dev/null
+          cd /opt/smartexpiry
+          bash scripts/deploy.sh ${{ inputs.rollback && '--rollback' || steps.tag.outputs.tag }}
+          EOF
+      - run: echo "### Tier 2 now runs ${{ inputs.rollback && 'the previous release' || steps.tag.outputs.tag }}" >> "$GITHUB_STEP_SUMMARY"

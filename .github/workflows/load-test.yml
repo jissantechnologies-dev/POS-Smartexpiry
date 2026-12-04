@@ -1,0 +1,53 @@
+# Load test (Phase 11): the Tier 2 stack built from this commit on a GitHub runner, with the demo
+# data, and k6 driving N tills (default 50, the design's Tier 2 target). Manual: it takes ~8 minutes.
+# A 4-vCPU runner is smaller than the recommended VPS, so passing here leaves headroom.
+name: Load test
+
+on:
+  workflow_dispatch:
+    inputs:
+      tills: { description: Concurrent tills, default: "50" }
+      duration: { description: Steady-state duration, default: "4m" }
+      pace: { description: "Seconds between customers per till (2 = stress test, ~60 = a real counter)", default: "2" }
+
+permissions:
+  contents: read
+
+jobs:
+  load:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: infra/tier2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Stack + demo data
+        run: |
+          # One runner IP stands in for 50 stores' IPs, so lift the per-IP limit for this run only.
+          echo "RATE_LIMIT_PER_MIN=1000000" >> ci.env
+          docker compose --env-file ci.env -f compose.yml -f compose.build.yml up -d --build --wait --wait-timeout 300
+          docker compose --env-file ci.env run --rm -e SEED_ALLOW_REMOTE=yes migrate node dist/seed.js
+      - name: k6
+        run: |
+          docker run --rm --network host -v "$GITHUB_WORKSPACE/infra/loadtest:/scripts" -w /scripts grafana/k6:latest \
+            run -e BASE_URL=https://localhost:8443 -e TILLS=${{ inputs.tills }} -e DURATION=${{ inputs.duration }} -e PACE=${{ inputs.pace }} tills.js
+      - if: always()
+        run: cat ../loadtest/loadtest-summary.md >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Slowest queries (pg_stat_statements)
+        if: always()
+        run: |
+          {
+            echo "### Slowest queries by mean time"
+            echo '```'
+            docker compose --env-file ci.env exec -T postgres psql -U smartexpiry -d smartexpiry -c \
+              "select calls, round(mean_exec_time::numeric, 1) as mean_ms, round(max_exec_time::numeric) as max_ms, left(regexp_replace(query, '\s+', ' ', 'g'), 140) as query
+               from pg_stat_statements where calls > 20 order by mean_exec_time desc limit 10"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: loadtest
+          path: infra/loadtest/loadtest-summary.*

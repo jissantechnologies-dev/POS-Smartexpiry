@@ -1,0 +1,36 @@
+# The Tier 2 database image (Postgres 17 + pgBackRest). Built only when its folder changes, and
+# tagged 17 (+ 17-<commit>), so ordinary app deploys never restart the database. Rolling a new one
+# out is planned maintenance: docs/runbooks/deploy-and-rollback.md#database-image
+name: Postgres image
+
+on:
+  push:
+    branches: [main]
+    paths: [infra/tier2/postgres/**]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: name
+        run: echo "image=ghcr.io/$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')/smartexpiry-postgres" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v6
+        with:
+          context: infra/tier2/postgres
+          push: true
+          tags: |
+            ${{ steps.name.outputs.image }}:17
+            ${{ steps.name.outputs.image }}:17-${{ github.sha }}

@@ -1,0 +1,61 @@
+# Tier 2 edge (Phase 11): automatic HTTPS, the web app, and /api/* to the API replicas.
+# SITE_ADDRESS is the public hostname (app.example.in). Use ":80" for a local test without TLS.
+{
+	email {$ACME_EMAIL:ops@smartexpiry.in}
+	admin off
+	servers {
+		# Client IPs: only Caddy's own view is trusted; the API trusts exactly one hop (TRUST_PROXY_HOPS=1).
+		trusted_proxies static private_ranges
+	}
+}
+
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "camera=(self), microphone=(), geolocation=(), payment=()"
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+		-Server
+	}
+
+	handle /api/* {
+		reverse_proxy {
+			# Every API replica on the compose network (docker compose --scale api=N).
+			dynamic a api 3000 {
+				refresh 5s
+			}
+			lb_policy least_conn
+			lb_try_duration 10s
+			lb_try_interval 250ms
+			health_uri /api/v1/health
+			health_interval 10s
+			health_timeout 5s
+			fail_duration 30s
+			header_up X-Request-Start "t={time.now.unix_ms}"
+		}
+	}
+
+	# The API's Prometheus endpoint and docs are for the private network only.
+	handle /metrics* {
+		respond 404
+	}
+
+	handle {
+		root * /srv
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		@shell path / /index.html /sw.js /manifest.webmanifest
+		header @shell Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}

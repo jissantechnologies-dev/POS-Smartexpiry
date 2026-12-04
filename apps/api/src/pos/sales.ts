@@ -17,7 +17,7 @@ import { currentStaff } from "../common/context.js";
 import { Public, RequirePermissions } from "../auth/decorators.js";
 import { SmsSender } from "../notify/channels.js";
 import { CONFIG, type AppConfig } from "../config.js";
-import { StockLedger, assertStoreInScope, emit, fieldError, loadTaxRates, num, scopedStores, tenantIdOrThrow, ymd } from "../catalogue/common.js";
+import { StockLedger, assertStoreInScope, countBy, emit, fieldError, loadTaxRates, num, scopedStores, tenantIdOrThrow, ymd } from "../catalogue/common.js";
 import { gstFor } from "./terminals.js";
 
 const trim = ({ value }: { value: unknown }) => (typeof value === "string" ? value.trim() : value);
@@ -292,7 +292,10 @@ export class SalesService {
       }),
     });
     if (allocations.length) await tx.saleAllocation.createMany({ data: allocations.map((a) => ({ tenantId, ...a })) });
-    for (const a of allocations) {
+    // Lock stock rows in one fixed order, so two tills selling the same items in a different order
+    // queue behind each other instead of deadlocking.
+    const ordered = [...allocations].sort((x, y) => x.batchId.localeCompare(y.batchId) || x.locationId.localeCompare(y.locationId));
+    for (const a of ordered) {
       await this.ledger.move(tx, { tenantId, batchId: a.batchId, locationId: a.locationId, type: "SALE", qty: -a.qty, refType: "SALE", refId: sale.id, actorId: p.userId });
     }
     await tx.payment.createMany({
@@ -345,14 +348,20 @@ export class SalesService {
         },
         include: {
           store: { select: { id: true, code: true } }, terminal: { select: { code: true } }, payments: { select: { method: true, amountPaise: true } },
-          _count: { select: { lines: true, returns: true } }, issues: { where: { resolvedAt: null }, select: { id: true } },
+          issues: { where: { resolvedAt: null }, select: { id: true } },
         },
         orderBy: { billedAt: "desc" }, take: 200,
       });
       const users = await tx.user.findMany({ where: { id: { in: [...new Set(rows.flatMap((r) => (r.cashierId ? [r.cashierId] : [])))] } }, select: { id: true, name: true } });
+      // Counted for these bills only: Prisma's relation _count groups the whole child table first.
+      const ids = rows.map((r) => r.id);
+      const linesGrouped = await tx.saleLine.groupBy({ by: ["saleId"], where: { saleId: { in: ids } }, _count: { _all: true } });
+      const lines = countBy(linesGrouped, "saleId");
+      const returnsGrouped = await tx.saleReturn.groupBy({ by: ["saleId"], where: { saleId: { in: ids } }, _count: { _all: true } });
+      const returns = countBy(returnsGrouped, "saleId");
       return rows.map((s) => ({
         id: s.id, invoiceNo: s.invoiceNo, billedAt: s.billedAt, store: s.store, terminal: s.terminal?.code ?? null, source: s.source, totalPaise: s.totalPaise,
-        customerMobile: s.customerMobile, b2b: !!s.buyerGstin, offline: s.offline, lines: s._count.lines, returns: s._count.returns,
+        customerMobile: s.customerMobile, b2b: !!s.buyerGstin, offline: s.offline, lines: lines.get(s.id) ?? 0, returns: returns.get(s.id) ?? 0,
         openIssues: s.issues.length, methods: [...new Set(s.payments.map((x) => x.method))], cashier: users.find((u) => u.id === s.cashierId)?.name ?? null,
       }));
     });

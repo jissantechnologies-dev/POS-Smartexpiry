@@ -23,8 +23,13 @@ export interface DbContext {
   worker?: boolean;
 }
 
-export function createPrismaClient(connectionString: string, opts: { log?: boolean } = {}): PrismaClient {
-  const adapter = new PrismaPg({ connectionString });
+/**
+ * Connections per process: DATABASE_POOL_MAX (default 10). Tier 2 runs two API replicas and a
+ * worker, so 30 in all against max_connections=200; Neon's pooler takes the demo's.
+ */
+export function createPrismaClient(connectionString: string, opts: { log?: boolean; poolMax?: number } = {}): PrismaClient {
+  const max = opts.poolMax ?? (Number(process.env.DATABASE_POOL_MAX) || 10);
+  const adapter = new PrismaPg({ connectionString, max });
   return new PrismaClient({ adapter, log: opts.log ? ["query", "warn", "error"] : ["warn", "error"] });
 }
 
@@ -49,7 +54,9 @@ export async function withContext<T>(
         set_config('app.worker', ${ctx.worker ? "on" : "off"}, true)`;
       return fn(tx);
     },
-    { timeout: opts.timeout ?? 10_000, isolationLevel: opts.isolationLevel },
+    // maxWait: how long to wait for a free pooled connection before failing (Prisma's default is 2 s,
+    // which turns a short burst into errors).
+    { timeout: opts.timeout ?? 10_000, maxWait: 5_000, isolationLevel: opts.isolationLevel },
   );
 }
 

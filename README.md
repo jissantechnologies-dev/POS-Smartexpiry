@@ -2,7 +2,8 @@
 
 Smart retail POS and grocery expiry management for Indian supermarkets, grocery shops and households.
 
-**Current phase:** 9 · Reminder engine & notifications (versioned reminder rules edited by Super Admin; per-member days, reminder time and quiet hours; reminders planned in the same transaction as the change that needs them and deduplicated by key; checked again when sent; per-item messages or a daily digest; in-app inbox, push through Expo or FCM, email through SMTP; snooze from the item; batch corrections tell the household; a notification log with provider ids and status; staff alert digest emails; a separate worker process; MSG91 DLT SMS).
+**Current phase:** 11 · Hardening & deployment (Playwright browser tests and a k6 load test of 50 tills; a security review; the Tier 2 stack: Docker images, Caddy with automatic HTTPS, two API replicas and a worker, Postgres 17 with pgBackRest backups to R2 and a monthly restore drill, Prometheus, Grafana, Loki and alerts; CI/CD to the demo (Tier 1) and to a VPS (Tier 2) with automatic rollback; runbooks).
+Phase 10 added reports (sales, GST, purchases, stock value, expiry, wastage, best sellers, stores; CSV), audit logs, the Super Admin dashboard, usage and message templates.
 Design reference: [docs/phase-1/smartexpiry-phase1.html](docs/phase-1/smartexpiry-phase1.html).
 
 ## Repository layout
@@ -11,22 +12,26 @@ Design reference: [docs/phase-1/smartexpiry-phase1.html](docs/phase-1/smartexpir
 apps/
   api/            NestJS 12 API (ESM). Auth, RBAC guard, tenancy, stores, staff, platform admin,
                   product master, GST rates, catalogue, batches, stock ledger, FEFO, expiry watch,
-                  purchasing, POS, integration engine (BullMQ workers run in-process for now).
+                  purchasing, POS, integration engine, reminders, reports. `dist/worker.js` runs the
+                  background work as a separate process.
   web/            React + Vite + Tailwind v4 PWA: retailer portal, till, integration monitor.
-                  Dashboards still use sample data.
   mobile/         Expo (SDK 58, Expo Router) customer app: households, scanning, pack-date reading, consent
 packages/
   db/             Prisma 7 schema, migrations (incl. row-level security), RLS context helper, dev seed
   shared/         Domain rules shared by web, API and mobile: money, GST, expiry/FEFO, reminders,
                   roles & permissions, plan catalogue, Indian mobile / PAN / GSTIN validation,
                   barcodes (GTIN check digits, GS1 batch/expiry strings, weighing-scale labels)
-infra/            Docker Compose: Postgres 17 + Redis 7
+infra/            Docker Compose for development: Postgres 17 + Redis 7
+infra/tier2/      Production stack for one VPS (compose, Caddy, Postgres + pgBackRest, monitoring, scripts)
+infra/loadtest/   k6 load test (50 tills)
+e2e/              Playwright browser tests (portal, till incl. offline, admin, phone layout)
+Dockerfile        API and web images (targets `api` and `web`)
+.github/workflows CI, image builds, deploys to Tier 1 and Tier 2, load test
+docs/runbooks/    Operating SmartExpiry: setup, deploy and roll back, backups, incidents, secrets
 docs/phase-1/     SRS and system design
 docs/integration-guide.md   For POS vendors: signing, payload, idempotency, webhooks
 examples/sample-connector/  Zero-dependency bill sender and webhook receiver
 ```
-
-Coming in later phases: `apps/worker` (BullMQ workers split out of the API, push and reminders).
 
 ## Run it
 
@@ -46,6 +51,18 @@ The app calls `http://localhost:3000/api/v1` (Android emulator: `10.0.2.2`). On 
 `EXPO_PUBLIC_API_URL=http://<your-PC's-LAN-IP>:3000/api/v1` before `pnpm dev:app`. Barcode scanning works in
 Expo Go; reading pack dates with the camera needs a development build (`npx expo run:android`) because ML Kit is
 a native module. Everywhere else the app asks you to type what's printed, and parses that the same way.
+
+Browser tests run against the production stack built locally (Docker; it uses the project name `smartexpiry-tier2`, so it
+doesn't touch the dev containers):
+
+```bash
+cd infra/tier2
+docker compose --env-file ci.env -f compose.yml -f compose.build.yml up -d --build --wait
+docker compose --env-file ci.env run --rm -e SEED_ALLOW_REMOTE=yes migrate node dist/seed.js
+cd ../.. && pnpm --filter @smartexpiry/e2e exec playwright install chromium && pnpm e2e   # https://localhost:8443
+```
+
+Set `E2E_BASE_URL=http://localhost:5173` to run them against `pnpm dev` instead.
 
 Postgres listens on **5434** and Redis on **6380** to avoid clashing with other local projects.
 Use `127.0.0.1`, not `localhost`, in database URLs: Prisma's engine resolves `localhost` to IPv6 on Windows.
@@ -107,6 +124,8 @@ every one uses the password `SmartExpiry@2026`. Till PINs: Ravi `2580`, Lakshmi 
 | Super Admin, Phase 9 | **Reminder rules**: version 1 is the SRS table. **Edit and publish v2**: change *8–30 days* to `5d, 1d` → Publish; every dated item is re-planned within a tick. **Notifications**: the log of every in-app, push and email message, with status, provider id and failures; reminders waiting, due in 24 h and overdue (overdue means the worker isn't running). |
 | Customer app, Phase 9 | Sign in as Priya. The envelope on **Kitchen** shows unread messages; the **inbox** has seeded reminders and a digest, plus whatever the worker sends (it runs every 30 s: items expiring today get a catch-up reminder). Open an item → **Your reminders** → *Remind me later* (this evening, tomorrow morning, in 2 days). **Account → Reminders**: reminder time, quiet hours, *Send a test*, add an email (the code is shown in development) → *Email me reminders too*; emails appear in the API log. **Family** → your days: *Suggested* follows the rules; pick days to override. On a phone build with an EAS project id (or Android FCM), notifications arrive on the phone and a tap opens the item. |
 | UC-08, Phase 9 | As Vikram, **Expiry watch** → correct the date on the Amul Butter batch Priya bought. Her and Arjun's reminders move at once, and within a tick both get a "the shop corrected the date" message. |
+| Retailer, Phase 10 (vikram) | **Dashboard**: today's sales, 14 days, stores, expiring stock, wastage. **Reports**: switch tabs (sales by day/store/cashier/hour, GST in GSTR-1 shape, stock value, near expiry, wastage, best sellers, stores side by side) and download any as CSV (opens in Excel with ₹). **Audit log**: open a row for before and after. |
+| Super Admin, Phase 10 | **Dashboard**: retailers, MRR, 30-day volume, reminders, integration health. **Usage** per retailer (CSV). **Message templates**: change a reminder's Hindi wording; variables and SMS length are checked. **Audit log** across every tenant. |
 | Shopper (web) | "Shoppers" tab → mobile `98450 12345` → the code is shown on screen in development. The full customer experience is the mobile app. |
 | New retailer | **Register your business** → "Fill with sample details" → verify the mobile with the on-screen code. |
 
@@ -119,7 +138,9 @@ API docs (OpenAPI) are at http://localhost:3000/docs.
 | Auth | `POST /auth/login` `/auth/refresh` `/auth/logout` `/auth/switch-tenant` `/auth/otp` `/auth/password/reset` `/auth/customer/verify` · `GET /auth/me` |
 | Registration | `POST /registrations` (UC-01, needs a REGISTER SMS code) |
 | Tenant | `GET /tenant` · `PATCH /tenant/settings` · `GET/POST /stores` · `PATCH /stores/:id` · `GET/POST /users` · `POST /users/:id/roles` · `DELETE /users/:id/roles/:roleId` · `GET /audit` |
-| Platform | `GET /admin/overview` `/admin/tenants` `/admin/tenants/:id` `/admin/audit` · `POST /admin/tenants/:id/status` · `PATCH /admin/tenants/:id/subscription` |
+| Platform | `GET /admin/overview` `/admin/dashboard` `/admin/tenants` `/admin/tenants/:id` `/admin/audit` `/admin/reports/usage` · `POST /admin/tenants/:id/status` · `PATCH /admin/tenants/:id/subscription` · `GET /admin/templates` · `PUT /admin/templates/:key/:locale` |
+| Reports (`format=csv` downloads) | `GET /reports/dashboard` `/reports/sales` `/reports/gst` `/reports/purchases` `/reports/stock-value` `/reports/expiry` `/reports/wastage` `/reports/best-sellers` `/reports/stores` |
+| Operations | `GET /health` (version, build) · `GET /metrics` (outside `/api/v1`; bearer `METRICS_TOKEN` in production) |
 | Customer app (`X-Client: app` puts the refresh token in the body) | `GET/PATCH /me` · `GET /me/export` · `POST /me/erase/code` `/me/erase` · `GET/POST /me/households` · `PATCH /me/households/:id` · `POST /me/households/:id/default` `/:id/leave` · `PATCH /me/households/:id/me` (reminder settings) · `DELETE /me/households/:id/members/:customerId` · `POST/DELETE /me/households/:id/invites` · `GET /me/invites` · `POST /me/invites/:id/accept` `/decline` · `GET/POST /me/items` · `GET/PATCH /me/items/:id` · `POST /me/items/:id/use` `/discard` `/remove` `/restore` · `PUT /me/items/:id/expiry` · `GET /me/lookup?code=` · `GET /me/summary?month=` · `GET /me/retailers` · `POST/DELETE /me/retailers/:tenantId/consent` · `GET /me/purchases` · `GET /me/consents/log` |
 | Reminders (customer) | `GET/PATCH /me/preferences` (time, quiet hours, email reminders) · `POST /me/email` `/me/email/verify` `/me/email/remove` · `POST /me/devices` `/me/devices/remove` · `GET /me/notifications` (inbox, unread) · `POST /me/notifications/read-all` `/me/notifications/test` `/me/notifications/:id/opened` · `POST /me/items/:id/snooze` · `GET /me/reminders` |
 | Reminders (Super Admin) | `GET/POST /admin/reminder-rules` (versions; publishing re-plans) · `GET /admin/notifications?channel=&status=` (log and delivery health) |
@@ -137,11 +158,17 @@ API docs (OpenAPI) are at http://localhost:3000/docs.
 
 All under `/api/v1`. Errors are RFC 9457 problem details with a stable `code` (e.g. `PLAN_LIMIT`, `TENANT_PENDING`).
 
+## Running it in production
+
+- **Tier 1** (demo and the first pilots): Vercel + Render + Neon + Upstash. [docs/deploy-demo.md](docs/deploy-demo.md).
+- **Tier 2** (paying customers): one VPS running [infra/tier2](infra/tier2). Start at [docs/runbooks/](docs/runbooks/README.md).
+- Security review and open items: [docs/security-review.md](docs/security-review.md). Load test: [docs/load-test.md](docs/load-test.md).
+- `GET /api/v1/health` reports the version and build; `/metrics` (Prometheus) needs `METRICS_TOKEN` in production. `/docs` is shown in production only with `API_DOCS=on`.
+
 ## Known limits of this phase
 
 - Imported bills create sales only. Returns and edits stay in the source POS (an imported sale can't be returned here). Imported bills for a consenting shopper link to their household like till bills.
 - Push needs a phone build: an EAS project id for Expo push (`PUSH_PROVIDER=expo`), or an Android build with Firebase for `PUSH_PROVIDER=fcm` (`FCM_SERVICE_ACCOUNT`). Expo Go and the web preview use the inbox. The demo runs console providers: messages are logged, not sent.
-- Message wording lives in code (English and Hindi). Templates editable from the admin come in Phase 10; the *Message templates* page is a placeholder.
 - Email reminders need a verified address, added in the app. A staff email isn't verified by a code yet (the seed marks them verified); staff digests go to verified addresses only.
 - SMS goes through MSG91's Flow API with DLT-approved templates (`SMS_PROVIDER=msg91`, `MSG91_TEMPLATES` maps OTP, invite and e-bill keys to template ids). Templates must be registered with the operators first; the demo stays on console.
 - Reminders go out at a whole minute set by the customer (India time). A reminder planned while the worker was down is sent late, not skipped, unless the item changed meanwhile.
@@ -160,8 +187,8 @@ All under `/api/v1`. Errors are RFC 9457 problem details with a stable `code` (e
 - New staff with an email get a welcome email (no password in it); their admin gives them a temporary password.
 - Customer-side tables (households, items, consents) have their own row-level policies keyed on `app.customer_id`; work that crosses between a shop and a shopper goes through narrow `SECURITY DEFINER` functions. A shop sees a shopper's name only after they consented to that shop.
 - Managed Postgres (Neon/Supabase) needs the runtime role created with a password, and the owner role must be
-  able to bypass RLS for the two `SECURITY DEFINER` functions. Covered in the Phase 11 deployment runbook.
-- The Vercel demo (smartexpiry-demo.vercel.app) runs Phase 9 (see `docs/deploy-demo.md`). The mobile app isn't hosted; point a local `pnpm dev:app` at the demo API with `EXPO_PUBLIC_API_URL` (and add its origin to `WEB_ORIGIN` for the web preview).
+  able to bypass RLS for the two `SECURITY DEFINER` functions. `pnpm db:provision` does both (see `docs/deploy-demo.md`).
+- The Vercel demo (smartexpiry-demo.vercel.app) runs Phase 10 (see `docs/deploy-demo.md`); once the Deploy Tier 1 secrets are set, every green commit on `main` goes there. The mobile app isn't hosted; point a local `pnpm dev:app` at the demo API with `EXPO_PUBLIC_API_URL` (and add its origin to `WEB_ORIGIN` for the web preview).
 - Alerts are scanned by the worker (`ALERT_SCAN_MINUTES`, default 15) and when the alerts list is opened. Staff get one email a day (`STAFF_DIGEST_AT`, default 08:00) with open alerts in their stores; there's no push for staff.
 - The outbox relay handles `batch.expiry_corrected` (customer messages); other topics are marked published until something consumes them.
 - Purchase GST is computed tax-exclusive from the supplier's state; supplier invoices are not reconciled

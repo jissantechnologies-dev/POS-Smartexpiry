@@ -399,7 +399,9 @@ export class ImportsService {
       }),
     });
     if (allocations.length) await tx.saleAllocation.createMany({ data: allocations.map((a) => ({ tenantId, ...a })) });
-    for (const a of allocations) {
+    // Same fixed lock order as till sales (pos/sales.ts), so imports and tills never deadlock.
+    const ordered = [...allocations].sort((x, y) => x.batchId.localeCompare(y.batchId) || x.locationId.localeCompare(y.locationId));
+    for (const a of ordered) {
       await this.ledger.move(tx, { tenantId, batchId: a.batchId, locationId: a.locationId, type: "SALE", qty: -a.qty, refType: "SALE", refId: sale.id, actorId: null });
     }
     if (dto.payments?.length) {

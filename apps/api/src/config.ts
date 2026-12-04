@@ -1,3 +1,5 @@
+import { ConsoleLogger } from "@nestjs/common";
+
 /** Typed, validated configuration. The API refuses to start with a missing or weak secret. */
 export interface AppConfig {
   port: number;
@@ -13,11 +15,21 @@ export interface AppConfig {
   otpDevEcho: boolean;
   /** Tests only: turns off per-IP request throttling. Login lockout and OTP limits still apply. */
   rateLimit: boolean;
+  /**
+   * Requests per client IP per minute, shared by every replica (Redis). A store's tills and the manager's
+   * portal usually share one broadband IP, so this is per store, not per person. Login, OTP and
+   * integration keys have their own, much stricter limits.
+   */
+  rateLimitPerMin: number;
   isProduction: boolean;
   /** Client demo: production hardening, but SMS codes are shown on screen (no DLT-registered SMS sender for the demo). */
   demoMode: boolean;
   /** Proxies in front of the API (Render adds one, a Vercel rewrite another). Decides which client IP rate limits see. */
   trustProxyHops: number;
+  /** Phase 11: bearer token Prometheus sends to /metrics. Without one, /metrics is off in production. */
+  metricsToken: string | null;
+  /** Swagger UI at /docs. On outside production; in production only with API_DOCS=on. */
+  apiDocs: boolean;
   /** Minutes between alert scans of every tenant (0 = off; tests). Runs wherever the workers run. */
   alertScanMinutes: number;
   /**
@@ -84,6 +96,8 @@ export function loadConfig(): AppConfig {
   if (process.env.SMS_PROVIDER === "msg91" && !process.env.MSG91_AUTH_KEY) throw new Error("SMS_PROVIDER=msg91 needs MSG91_AUTH_KEY.");
   if (process.env.PUSH_PROVIDER === "fcm" && !process.env.FCM_SERVICE_ACCOUNT) throw new Error("PUSH_PROVIDER=fcm needs FCM_SERVICE_ACCOUNT.");
 
+  if (process.env.METRICS_TOKEN && process.env.METRICS_TOKEN.length < 24) throw new Error("METRICS_TOKEN must be at least 24 characters.");
+
   const rateLimit = process.env.RATE_LIMIT !== "off";
   if (isProduction && !rateLimit) throw new Error("RATE_LIMIT=off is not allowed in production.");
 
@@ -123,9 +137,12 @@ export function loadConfig(): AppConfig {
     },
     otpDevEcho,
     rateLimit,
+    rateLimitPerMin: Number(process.env.RATE_LIMIT_PER_MIN ?? 600),
     isProduction,
     demoMode,
     trustProxyHops: Number(process.env.TRUST_PROXY_HOPS ?? 1),
+    metricsToken: process.env.METRICS_TOKEN || null,
+    apiDocs: isProduction ? process.env.API_DOCS === "on" : process.env.API_DOCS !== "off",
     alertScanMinutes: Number(process.env.ALERT_SCAN_MINUTES ?? 15),
     integrations: {
       workers: process.env.WORKERS !== "off" && process.env.INTEGRATION_WORKERS !== "off",
@@ -139,3 +156,8 @@ export function loadConfig(): AppConfig {
 }
 
 export const CONFIG = Symbol("CONFIG");
+
+/** Production logs one JSON object per line (Loki and Render parse it) and leaves out debug noise. */
+export function appLogger(config: AppConfig): { logger?: ConsoleLogger } {
+  return config.isProduction ? { logger: new ConsoleLogger({ json: true, logLevels: ["log", "warn", "error", "fatal"] }) } : {};
+}

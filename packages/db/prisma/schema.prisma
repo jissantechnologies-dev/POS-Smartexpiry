@@ -424,6 +424,7 @@ model TenantProduct {
   @@unique([tenantId, sku])
   @@unique([tenantId, plu])
   @@unique([tenantId, id])
+  @@index([productId])
   @@map("tenant_products")
 }
 
@@ -930,6 +931,7 @@ model Sale {
   @@unique([tenantId, id])
   @@index([tenantId, billedAt])
   @@index([tenantId, customerMobile])
+  @@index([shiftId, billedAt])
   @@map("sales")
 }
 
@@ -1034,6 +1036,8 @@ model SaleReturn {
   @@unique([tenantId, number])
   @@unique([tenantId, id])
   @@index([tenantId, createdAt])
+  @@index([saleId])
+  @@index([shiftId])
   @@map("sale_returns")
 }
 

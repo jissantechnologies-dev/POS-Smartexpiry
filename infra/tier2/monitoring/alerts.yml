@@ -1,0 +1,75 @@
+# Alert rules (Phase 11). They show in Prometheus and Grafana; wire a Grafana contact point
+# (email, Telegram, Slack) to be told. Thresholds follow the design's targets (§ non-functional).
+groups:
+  - name: smartexpiry
+    rules:
+      - alert: ApiReplicaDown
+        expr: up{job="api"} == 0
+        for: 2m
+        labels: { severity: page }
+        annotations: { summary: "An API replica isn't answering /metrics", runbook: "docs/runbooks/incident-response.md#api-down" }
+      - alert: NoApiReplicas
+        expr: absent(up{job="api"} == 1)
+        for: 1m
+        labels: { severity: page }
+        annotations: { summary: "No API replica is up: the portal and POS sync are down", runbook: "docs/runbooks/incident-response.md#api-down" }
+      - alert: ReadLatencyHigh
+        expr: histogram_quantile(0.95, sum by (le) (rate(se_http_request_duration_seconds_bucket{method="GET"}[5m]))) > 0.3
+        for: 10m
+        labels: { severity: warn }
+        annotations: { summary: "p95 read latency above 300 ms for 10 minutes", runbook: "docs/runbooks/incident-response.md#slow" }
+      - alert: WriteLatencyHigh
+        expr: histogram_quantile(0.95, sum by (le) (rate(se_http_request_duration_seconds_bucket{method=~"POST|PUT|PATCH|DELETE"}[5m]))) > 0.6
+        for: 10m
+        labels: { severity: warn }
+        annotations: { summary: "p95 write latency above 600 ms for 10 minutes", runbook: "docs/runbooks/incident-response.md#slow" }
+      - alert: ServerErrors
+        expr: sum(rate(se_http_server_errors_total[5m])) / sum(rate(se_http_request_duration_seconds_count[5m])) > 0.02
+        for: 5m
+        labels: { severity: page }
+        annotations: { summary: "More than 2% of API responses are 5xx", runbook: "docs/runbooks/incident-response.md#errors" }
+      - alert: PostgresDown
+        expr: pg_up == 0
+        for: 1m
+        labels: { severity: page }
+        annotations: { summary: "Postgres is down", runbook: "docs/runbooks/incident-response.md#database" }
+      - alert: WalArchivingFailing
+        expr: increase(pg_stat_archiver_failed_count[15m]) > 0
+        for: 15m
+        labels: { severity: page }
+        annotations: { summary: "WAL archiving to the backup repository is failing (RPO at risk)", runbook: "docs/runbooks/backup-restore.md#archiving-fails" }
+      - alert: WalArchiveStale
+        expr: pg_stat_archiver_last_archive_age > 1800
+        for: 5m
+        labels: { severity: warn }
+        annotations: { summary: "No WAL archived for 30 minutes", runbook: "docs/runbooks/backup-restore.md#archiving-fails" }
+      - alert: DatabaseConnectionsHigh
+        expr: sum(pg_stat_activity_count) / max(pg_settings_max_connections) > 0.8
+        for: 5m
+        labels: { severity: warn }
+        annotations: { summary: "Postgres connections above 80% of max_connections" }
+      - alert: RedisMemoryHigh
+        expr: redis_memory_used_bytes / redis_memory_max_bytes > 0.8
+        for: 5m
+        labels: { severity: warn }
+        annotations: { summary: "Redis above 80% of maxmemory: queues will start failing at 100% (noeviction)" }
+      - alert: DiskFilling
+        expr: (node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"}) < 0.15
+        for: 10m
+        labels: { severity: page }
+        annotations: { summary: "Less than 15% disk free on the VPS", runbook: "docs/runbooks/incident-response.md#disk" }
+      - alert: MemoryLow
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.1
+        for: 10m
+        labels: { severity: warn }
+        annotations: { summary: "Less than 10% memory available on the VPS" }
+      - alert: BackupStale
+        expr: time() - max(smartexpiry_backup_last_success_timestamp_seconds) > 26 * 3600
+        for: 15m
+        labels: { severity: page }
+        annotations: { summary: "No successful database backup in 26 hours", runbook: "docs/runbooks/backup-restore.md#backup-fails" }
+      - alert: BackupNeverRan
+        expr: absent(smartexpiry_backup_last_success_timestamp_seconds)
+        for: 26h
+        labels: { severity: page }
+        annotations: { summary: "No database backup has been recorded on this server", runbook: "docs/runbooks/backup-restore.md#backup-fails" }

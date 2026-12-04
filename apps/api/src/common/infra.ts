@@ -5,6 +5,9 @@ import type { Prisma, Tx } from "@smartexpiry/db";
 import { CONFIG, type AppConfig } from "../config.js";
 import { currentRequest } from "./context.js";
 import { Problems } from "./problem.js";
+import type { ThrottlerStorage } from "@nestjs/throttler";
+
+type ThrottlerStorageRecord = Awaited<ReturnType<ThrottlerStorage["increment"]>>;
 
 @Injectable()
 export class RedisService implements OnModuleDestroy {
@@ -83,5 +86,42 @@ export class AuditService {
       }],
     });
     this.log.debug(`${e.action} ${e.entity}:${e.entityId}`);
+  }
+}
+
+/**
+ * Per-IP request throttling shared by every API replica (Phase 11). The library's default keeps
+ * counts in each process, so two replicas behind Caddy would each allow the full limit.
+ * Fixed window plus a block, in one Lua call so concurrent requests can't race past the limit.
+ * If Redis is unreachable it lets the request through (login lockout and OTP limits fail closed).
+ */
+const THROTTLE_LUA = `
+local blockTtl = redis.call('PTTL', KEYS[2])
+if blockTtl > 0 then
+  return { tonumber(redis.call('GET', KEYS[1]) or ARGV[2]) + 1, math.max(redis.call('PTTL', KEYS[1]), 0), 1, blockTtl }
+end
+local n = redis.call('INCR', KEYS[1])
+if n == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
+local ttl = redis.call('PTTL', KEYS[1])
+if n > tonumber(ARGV[2]) and tonumber(ARGV[3]) > 0 then
+  redis.call('SET', KEYS[2], '1', 'PX', ARGV[3])
+  return { n, ttl, 1, tonumber(ARGV[3]) }
+end
+return { n, ttl, 0, 0 }`;
+
+@Injectable()
+export class RedisThrottlerStorage implements ThrottlerStorage {
+  private readonly log = new Logger("Throttle");
+  constructor(private readonly redis: RedisService) {}
+
+  async increment(key: string, ttl: number, limit: number, blockDuration: number, throttlerName: string): Promise<ThrottlerStorageRecord> {
+    const base = `se:thr:${throttlerName}:${key}`;
+    try {
+      const [hits, ttlMs, blocked, blockMs] = (await this.redis.client.eval(THROTTLE_LUA, 2, base, `${base}:block`, ttl, limit, blockDuration)) as number[];
+      return { totalHits: hits!, timeToExpire: Math.ceil(ttlMs! / 1000), isBlocked: blocked === 1, timeToBlockExpire: Math.ceil(blockMs! / 1000) };
+    } catch (e) {
+      this.log.warn(`Rate limit store unavailable, allowing request: ${(e as Error).message}`);
+      return { totalHits: 0, timeToExpire: Math.ceil(ttl / 1000), isBlocked: false, timeToBlockExpire: 0 };
+    }
   }
 }

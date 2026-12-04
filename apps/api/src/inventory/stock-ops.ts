@@ -163,10 +163,8 @@ export class StockOpsService {
     const batchIds = dto.lines.map((l) => l.batchId);
     if (new Set(batchIds).size !== batchIds.length) throw fieldError("lines", "List each batch once.");
     return this.db.tx(async (tx) => {
-      const [from, to] = await Promise.all([
-        tx.location.findUnique({ where: { id: dto.fromLocationId }, include: { store: true } }),
-        tx.location.findUnique({ where: { id: dto.toLocationId }, include: { store: true } }),
-      ]);
+      const from = await tx.location.findUnique({ where: { id: dto.fromLocationId }, include: { store: true } });
+      const to = await tx.location.findUnique({ where: { id: dto.toLocationId }, include: { store: true } });
       if (!from) throw fieldError("fromLocationId", "Choose a location in one of your stores.");
       if (!to || !to.store.isActive) throw fieldError("toLocationId", "Choose an active destination.");
       assertStoreInScope(from.storeId, "transfers.manage");
@@ -272,12 +270,12 @@ export class StockOpsService {
     return this.db.tx(async (tx) => {
       const rows = await tx.stockCount.findMany({
         where: stores ? { storeId: { in: stores } } : {},
-        include: { store: { select: { id: true, code: true } }, location: true, _count: { select: { lines: true } }, lines: { select: { countedQty: true } } },
+        include: { store: { select: { id: true, code: true } }, location: true, lines: { select: { countedQty: true } } },
         orderBy: { startedAt: "desc" }, take: 100,
       });
-      return rows.map(({ lines, _count, ...c }) => ({
+      return rows.map(({ lines, ...c }) => ({
         id: c.id, number: c.number, status: c.status, note: c.note, startedAt: c.startedAt, postedAt: c.postedAt, store: c.store, location: c.location.name,
-        lines: _count.lines, counted: lines.filter((l) => l.countedQty !== null).length,
+        lines: lines.length, counted: lines.filter((l) => l.countedQty !== null).length,
       }));
     });
   }

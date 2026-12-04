@@ -1,12 +1,12 @@
 import { Controller, Get, Module, type MiddlewareConsumer, type NestModule } from "@nestjs/common";
 import { APP_FILTER, APP_GUARD } from "@nestjs/core";
 import { ApiTags } from "@nestjs/swagger";
-import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
+import { ThrottlerGuard, ThrottlerModule, ThrottlerStorage } from "@nestjs/throttler";
 import type { NextFunction, Request, Response } from "express";
 import { CONFIG, loadConfig, type AppConfig } from "./config.js";
 import { requestContext } from "./common/context.js";
 import { ProblemFilter } from "./common/problem.js";
-import { AuditService, PasswordService, RedisService } from "./common/infra.js";
+import { AuditService, PasswordService, RedisService, RedisThrottlerStorage } from "./common/infra.js";
 import { DbService } from "./db/db.service.js";
 import { Public } from "./auth/decorators.js";
 import { AuthGuard } from "./auth/auth.guard.js";
@@ -55,7 +55,7 @@ class HealthController {
       this.db.prisma.$queryRaw`SELECT 1`.then(() => "ok").catch(() => "down"),
       this.redis.client.ping().then(() => "ok").catch(() => "down"),
     ]);
-    return { status: db === "ok" && redis === "ok" ? "ok" : "degraded", db, redis, version: "0.10.0" };
+    return { status: db === "ok" && redis === "ok" ? "ok" : "degraded", db, redis, version: "0.11.0", build: process.env.APP_VERSION ?? process.env.RENDER_GIT_COMMIT?.slice(0, 7) ?? "dev" };
   }
 }
 
@@ -68,7 +68,7 @@ export class AppModule implements NestModule {
   static forRoot(config: AppConfig = loadConfig()) {
     return {
       module: AppModule,
-      imports: [ThrottlerModule.forRoot({ throttlers: [{ name: "default", ttl: 60_000, limit: 120 }], skipIf: () => !config.rateLimit })],
+      imports: [ThrottlerModule.forRoot({ throttlers: [{ name: "default", ttl: 60_000, limit: config.rateLimitPerMin }], skipIf: () => !config.rateLimit })],
       controllers: [HealthController, AuthController, RegistrationController, PlatformController, TenantController, CustomerController, ProductsController, CatalogueController,
         PurchasingController, StockOpsController, AlertsController, TerminalsController, SalesController, PosOpsController,
         IntegrationApiController, IntegrationMonitorController, ConnectionsController,
@@ -86,6 +86,8 @@ export class AppModule implements NestModule {
         CustomerService, HouseholdsService, ItemsService, ConsentsService, TillConsentService,
         ReminderPlanner, NotificationService, OutboxRelay, StaffDigest, WorkerLoop, CustomerNotifyService, NotifyAdminService,
         RetailReports, PlatformReports, AuditSearchService, TemplateService,
+        // Counts in Redis so every API replica shares them (overrides the in-memory default).
+        RedisThrottlerStorage, { provide: ThrottlerStorage, useExisting: RedisThrottlerStorage },
         // Order matters: rate limit first, then authentication and authorisation.
         { provide: APP_GUARD, useClass: ThrottlerGuard },
         { provide: APP_GUARD, useClass: AuthGuard },

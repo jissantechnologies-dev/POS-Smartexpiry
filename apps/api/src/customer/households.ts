@@ -8,7 +8,7 @@ import { Audience } from "../auth/decorators.js";
 import { SmsSender } from "../notify/channels.js";
 import { NotificationService } from "../notify/notifications.js";
 import { ReminderPlanner } from "../notify/planner.js";
-import { fieldError } from "../catalogue/common.js";
+import { countBy, fieldError } from "../catalogue/common.js";
 import { AppError, Problems } from "../common/problem.js";
 import { DbService } from "../db/db.service.js";
 import { currentCustomer, fromRaise, maskMobile } from "./common.js";
@@ -44,12 +44,13 @@ export class HouseholdsService {
         include: {
           members: { include: { customer: { select: { id: true, name: true, mobile: true } } }, orderBy: { joinedAt: "asc" } },
           invites: { where: { status: "PENDING", expiresAt: { gt: new Date() } }, orderBy: { createdAt: "desc" } },
-          _count: { select: { items: { where: { status: "ACTIVE" } } } },
         },
         orderBy: { createdAt: "asc" },
       });
+      const activeGrouped = await tx.householdItem.groupBy({ by: ["householdId"], where: { householdId: { in: hs.map((h) => h.id) }, status: "ACTIVE" }, _count: { _all: true } });
+      const active = countBy(activeGrouped, "householdId");
       return hs.map((h) => ({
-        id: h.id, name: h.name, isDefault: h.id === c.defaultHouseholdId, isOwner: h.ownerId === me, activeItems: h._count.items,
+        id: h.id, name: h.name, isDefault: h.id === c.defaultHouseholdId, isOwner: h.ownerId === me, activeItems: active.get(h.id) ?? 0,
         members: h.members.map((m) => ({
           customerId: m.customerId, name: m.customer.name, role: m.role, joinedAt: m.joinedAt, isMe: m.customerId === me,
           mobile: m.customerId === me ? m.customer.mobile : maskMobile(m.customer.mobile),

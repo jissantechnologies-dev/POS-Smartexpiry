@@ -89,10 +89,8 @@ export class TenantService {
     const tenantId = tenantIdOrThrow();
     return this.db.tx(async (tx) => {
       const t = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, include: { subscription: true } });
-      const [stores, users] = await Promise.all([
-        tx.store.count({ where: { isActive: true } }),
-        tx.userRole.findMany({ distinct: ["userId"], select: { userId: true } }),
-      ]);
+      const stores = await tx.store.count({ where: { isActive: true } });
+      const users = await tx.userRole.findMany({ distinct: ["userId"], select: { userId: true } });
       return { ...t, usage: { stores, users: users.length } };
     });
   }

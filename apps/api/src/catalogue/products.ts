@@ -11,7 +11,7 @@ import { AuditService } from "../common/infra.js";
 import { AppError, Problems } from "../common/problem.js";
 import { currentStaff } from "../common/context.js";
 import { RequirePermissions } from "../auth/decorators.js";
-import { addDays, fieldError, loadTaxRates, num, todayIst, toDate, ymd } from "./common.js";
+import { addDays, countBy, fieldError, loadTaxRates, num, todayIst, toDate, ymd } from "./common.js";
 
 const UOMS = ["PCS", "KG", "L"] as const;
 const trim = ({ value }: { value: unknown }) => (typeof value === "string" ? value.trim() : value);
@@ -212,12 +212,13 @@ export class ProductsService {
         },
         orderBy: [{ isVerified: "asc" }, { createdAt: "desc" }],
         take: 200,
-        include: { _count: { select: { listings: true } } },
       });
+      const listingsGrouped = await tx.tenantProduct.groupBy({ by: ["productId"], where: { productId: { in: products.map((p) => p.id) } }, _count: { _all: true } });
+      const listings = countBy(listingsGrouped, "productId");
       const tenantIds = [...new Set(products.map((p) => p.createdByTenantId).filter((t): t is string => !!t))];
       const tenants = await tx.tenant.findMany({ where: { id: { in: tenantIds } }, select: { id: true, legalName: true } });
-      return products.map(({ _count, ...p }) => ({
-        ...serializeProduct(p), retailers: _count.listings,
+      return products.map((p) => ({
+        ...serializeProduct(p), retailers: listings.get(p.id) ?? 0,
         proposedBy: tenants.find((t) => t.id === p.createdByTenantId)?.legalName ?? null,
       }));
     });

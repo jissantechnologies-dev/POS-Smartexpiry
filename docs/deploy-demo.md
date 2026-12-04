@@ -11,6 +11,11 @@ Browser ──► Vercel  smartexpiry-demo.vercel.app   static web app
 
 Demo data only. No real customer or business data goes on this stack. The GST table is sample data.
 
+**Automatic deploys (Phase 11).** Once the secrets listed in `.github/workflows/deploy-tier1.yml` are set and Render's
+Auto-Deploy is off, every commit on `main` that passes CI is migrated and deployed by the **Deploy Tier 1** workflow
+([runbook](runbooks/deploy-and-rollback.md#tier-1-the-demo)). The steps below are the first-time setup and the
+manual fallback.
+
 ## 1. Neon (database)
 
 1. Create a project `smartexpiry-demo`, Postgres 17, region **AWS Asia Pacific (Singapore)**.
@@ -53,7 +58,7 @@ vercel deploy --prod --yes --scope jissan --name smartexpiry-demo
 
 ## What differs from a real production setup
 
-| Setting | Demo | Production (Phase 11) |
+| Setting | Demo | Production (Tier 2, [runbooks](runbooks/README.md)) |
 |---|---|---|
 | SMS | `DEMO_MODE=true`: codes are shown on screen; nothing is sent | `SMS_PROVIDER=msg91` with DLT templates; `OTP_DEV_ECHO` refused |
 | Push and email | Console providers: messages land in the inbox and the API log | `PUSH_PROVIDER=expo` or `fcm`, `SMTP_URL` |
@@ -61,6 +66,8 @@ vercel deploy --prod --yes --scope jissan --name smartexpiry-demo
 | Sign-in page | Lists the seeded demo accounts | Hidden |
 | Data | Seeded sample businesses, password `SmartExpiry@2026` | Real tenants; seed refuses to run against a remote database without `SEED_ALLOW_REMOTE=yes` |
 | Region | Singapore | India (Mumbai) for data residency |
+| API docs | `API_DOCS=on`: `/docs` is public for the client | Off: `/docs` returns 404 |
+| Logs | JSON lines in Render's log view | JSON lines in Loki (Grafana), 30 days |
 
 Everything else is production behaviour: `NODE_ENV=production`, secure cookies, rate limits on, RLS enforced
 through a role without BYPASSRLS.

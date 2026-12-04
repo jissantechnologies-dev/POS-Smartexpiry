@@ -1,0 +1,13 @@
+# Builds the images from this checkout instead of pulling them (local testing and CI):
+#   docker compose --env-file ci.env -f compose.yml -f compose.build.yml up -d --build --wait
+services:
+  postgres:
+    build: { context: ./postgres }
+  migrate:
+    build: { context: ../.., target: api }
+  api:
+    build: { context: ../.., target: api }
+  worker:
+    build: { context: ../.., target: api }
+  caddy:
+    build: { context: ../.., target: web }

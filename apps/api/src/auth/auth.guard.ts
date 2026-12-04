@@ -6,7 +6,7 @@ import { requestContext } from "../common/context.js";
 import { AppError, Problems } from "../common/problem.js";
 import { DbService } from "../db/db.service.js";
 import { AUDIENCE, INACTIVE_TENANT_OK, PERMISSIONS, PUBLIC } from "./decorators.js";
-import { PrincipalService } from "./principal.service.js";
+import { PrincipalService, sessionLive } from "./principal.service.js";
 import { TokensService } from "./tokens.service.js";
 
 /** Tenant states in which staff can use tenant features. */
@@ -38,10 +38,7 @@ export class AuthGuard implements CanActivate {
     const token = header.startsWith("Bearer ") ? header.slice(7) : null;
     if (!token) throw Problems.unauthenticated();
     const claims = await this.tokens.verifyAccess(token);
-
-    if (!(await this.tokens.familyActive(claims.sid))) {
-      throw new AppError(401, "SESSION_ENDED", "Your session has ended. Sign in again.");
-    }
+    const ended = () => new AppError(401, "SESSION_ENDED", "Your session has ended. Sign in again.");
 
     const audience = this.meta<"staff" | "customer" | "any">(AUDIENCE, ctx) ?? "staff";
     const state = requestContext.getStore();
@@ -49,14 +46,18 @@ export class AuthGuard implements CanActivate {
 
     if (claims.typ === "customer") {
       if (audience === "staff") throw Problems.forbidden("This area is for retail staff.");
-      const exists = await this.db.as({ customerId: claims.sub }, (tx) => tx.customer.count({ where: { id: claims.sub } }));
-      if (!exists) throw Problems.unauthenticated();
+      // One transaction for the session check and the account check.
+      const found = await this.db.as({ customerId: claims.sub }, async (tx) =>
+        !(await sessionLive(tx, claims.sid)) ? "ended" : (await tx.customer.count({ where: { id: claims.sub } })) > 0);
+      if (found === "ended") throw ended();
+      if (!found) throw Problems.unauthenticated();
       state.principal = { kind: "customer", customerId: claims.sub, sessionFamily: claims.sid };
       return true;
     }
 
     if (audience === "customer") throw Problems.forbidden("This area is for customers.");
-    const principal = await this.principals.loadStaff(claims.sub, claims.tid, claims.sid);
+    const principal = await this.principals.loadStaff(claims.sub, claims.tid, claims.sid, { checkSession: true });
+    if (principal === "ended") throw ended();
     if (!principal) throw new AppError(401, "ACCOUNT_DISABLED", "This account no longer has access. Contact your administrator.");
     state.principal = principal;
 

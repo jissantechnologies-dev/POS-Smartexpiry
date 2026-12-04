@@ -133,7 +133,8 @@ async function seedListings(tx: Tx, tenantId: string, listings: Record<string, S
   }
 }
 
-export async function seedCatalogue(tx: Tx, superAdminId: string) {
+/** The GST rate table (sample data: a chartered accountant must review it). Also loaded by the production bootstrap. */
+export async function seedTaxRates(tx: Tx): Promise<number> {
   for (const r of TAX_RATES) {
     await tx.taxRate.create({
       data: {
@@ -142,6 +143,11 @@ export async function seedCatalogue(tx: Tx, superAdminId: string) {
       },
     });
   }
+  return TAX_RATES.length;
+}
+
+export async function seedCatalogue(tx: Tx, superAdminId: string) {
+  await seedTaxRates(tx);
   const products = new Map<string, { id: string; shelf: number }>();
   for (const p of PRODUCTS) {
     const row = await tx.product.create({

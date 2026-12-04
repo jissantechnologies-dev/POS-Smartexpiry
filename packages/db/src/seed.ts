@@ -179,7 +179,7 @@ export async function seed(url: string, opts: { quiet?: boolean; history?: boole
     await seedHouseholds(tx);
     // After households, so none of the history links to a shopper's kitchen.
     if (opts.history !== false) await seedHistory(tx);
-  }, { timeout: 180_000 });
+  }, { timeout: 600_000 });
 
   const counts = await withContext(prisma, { platform: true }, async (tx) => ({
     tenants: await tx.tenant.count(), stores: await tx.store.count(), users: await tx.user.count(),

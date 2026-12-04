@@ -15,7 +15,7 @@ import { AppError, Problems } from "../common/problem.js";
 import { currentStaff } from "../common/context.js";
 import { RequirePermissions } from "../auth/decorators.js";
 import {
-  StockLedger, assertStoreInScope, checkIncoming, emit, fieldError, findOrCreateBatch, loadTaxRates, nextDocNumber, num,
+  StockLedger, assertStoreInScope, checkIncoming, countBy, emit, fieldError, findOrCreateBatch, loadTaxRates, nextDocNumber, num,
   scopedStores, tenantIdOrThrow, toDate, todayIst, ymd,
 } from "../catalogue/common.js";
 
@@ -200,11 +200,13 @@ export class PurchasingService {
     return this.db.tx(async (tx) => {
       const pos = await tx.purchaseOrder.findMany({
         where: { ...(stores ? { storeId: { in: stores } } : {}), ...(q.status ? { status: q.status as PoStatus } : {}) },
-        include: { store: true, supplier: true, _count: { select: { lines: true } } },
+        include: { store: true, supplier: true },
         orderBy: { createdAt: "desc" }, take: 200,
       });
+      const linesGrouped = await tx.purchaseOrderLine.groupBy({ by: ["poId"], where: { poId: { in: pos.map((p) => p.id) } }, _count: { _all: true } });
+      const lines = countBy(linesGrouped, "poId");
       return pos.map((p) => ({
-        id: p.id, number: p.number, status: p.status, expectedDate: ymd(p.expectedDate), totalPaise: p.totalPaise, lines: p._count.lines,
+        id: p.id, number: p.number, status: p.status, expectedDate: ymd(p.expectedDate), totalPaise: p.totalPaise, lines: lines.get(p.id) ?? 0,
         store: { id: p.store.id, code: p.store.code }, supplier: { id: p.supplier.id, name: p.supplier.name }, createdAt: p.createdAt,
       }));
     });
@@ -237,7 +239,9 @@ export class PurchasingService {
   }
 
   private async totalsFor(tx: Tx, storeId: string, supplierId: string, lines: { qty: number; unitCostPaise: number; gstPct: number }[]) {
-    const [store, supplier] = await Promise.all([tx.store.findUniqueOrThrow({ where: { id: storeId } }), tx.supplier.findUniqueOrThrow({ where: { id: supplierId } })]);
+    // One transaction is one connection: queries run in turn (pg 9 will refuse overlapping ones).
+    const store = await tx.store.findUniqueOrThrow({ where: { id: storeId } });
+    const supplier = await tx.supplier.findUniqueOrThrow({ where: { id: supplierId } });
     const t = purchaseTotals(lines, supplier.stateCode, store.stateCode);
     return { taxablePaise: t.taxable, taxPaise: t.tax, totalPaise: t.total };
   }
@@ -324,11 +328,13 @@ export class PurchasingService {
     return this.db.tx(async (tx) => {
       const rows = await tx.goodsReceipt.findMany({
         where: { ...(stores ? { storeId: { in: stores } } : {}), ...(q.supplierId ? { supplierId: q.supplierId } : {}) },
-        include: { store: true, supplier: true, po: { select: { number: true } }, _count: { select: { lines: true } } },
+        include: { store: true, supplier: true, po: { select: { number: true } } },
         orderBy: { createdAt: "desc" }, take: 200,
       });
+      const linesGrouped = await tx.goodsReceiptLine.groupBy({ by: ["grnId"], where: { grnId: { in: rows.map((g) => g.id) } }, _count: { _all: true } });
+      const lines = countBy(linesGrouped, "grnId");
       return rows.map((g) => ({
-        id: g.id, number: g.number, createdAt: g.createdAt, supplierInvoiceNo: g.supplierInvoiceNo, totalPaise: g.totalPaise, lines: g._count.lines,
+        id: g.id, number: g.number, createdAt: g.createdAt, supplierInvoiceNo: g.supplierInvoiceNo, totalPaise: g.totalPaise, lines: lines.get(g.id) ?? 0,
         store: { id: g.store.id, code: g.store.code }, supplier: { id: g.supplier.id, name: g.supplier.name }, poNumber: g.po?.number ?? null,
       }));
     });

@@ -112,7 +112,7 @@ export function AppShell({ nav, area }: { nav: NavGroup[]; area: "admin" | "reta
           </div>
         ))}
       </nav>
-      <div className="border-t border-brand-800 px-5 py-3 text-[11px] text-brand-300">v0.9 · Phase 9 · dashboards show sample data</div>
+      <div className="border-t border-brand-800 px-5 py-3 text-[11px] text-brand-300">v0.11 · Phase 11</div>
     </div>
   );
 

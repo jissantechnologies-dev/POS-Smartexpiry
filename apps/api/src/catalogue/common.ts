@@ -147,3 +147,13 @@ export async function findOrCreateBatch(tx: Tx, tenantId: string, tenantProductI
   });
   return { batch, merged: false };
 }
+
+/**
+ * Turns a `groupBy({ by: [key], _count: { _all: true } })` result into id → count. Use it instead of a
+ * relation `_count` in list queries: Prisma renders that as a GROUP BY over the whole child table.
+ */
+export function countBy<K extends string>(rows: ReadonlyArray<{ [P in K]: string | null } & { _count: { _all: number } }>, key: K): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const r of rows) if (r[key] !== null) m.set(r[key] as string, r._count._all);
+  return m;
+}

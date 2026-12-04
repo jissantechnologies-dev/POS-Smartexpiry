@@ -127,9 +127,4 @@ export class TokensService {
   async revokeAllFor(subjectType: SubjectType, subjectId: string) {
     await this.db.global((tx) => tx.refreshToken.updateMany({ where: { subjectType, subjectId, revokedAt: null }, data: { revokedAt: new Date() } }));
   }
-
-  async familyActive(familyId: string): Promise<boolean> {
-    const n = await this.db.global((tx) => tx.refreshToken.count({ where: { familyId, revokedAt: null, expiresAt: { gt: new Date() } } }));
-    return n > 0;
-  }
 }

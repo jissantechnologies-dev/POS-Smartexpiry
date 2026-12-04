@@ -1,0 +1,87 @@
+# Tier 1 (the client demo): Neon + Render + Vercel (Phase 11). Replaces the manual runbook in
+# docs/deploy-demo.md. Runs after CI passes on main, or by hand (with an optional demo reseed).
+#
+# Order matters: migrate Neon first, then the API (old API code keeps working on the migrated schema,
+# migrations only add), then the web app, which may call the new API.
+#
+# Needs repository secrets (Settings -> Secrets and variables -> Actions), and Render's auto-deploy
+# switched OFF so Render deploys only from here:
+#   NEON_DATABASE_URL       Neon owner role, DIRECT (non-pooler) connection string
+#   APP_DB_PASSWORD         the smartexpiry_app password already set on Render
+#   RENDER_DEPLOY_HOOK_URL  Render -> smartexpiry-api -> Settings -> Deploy Hook
+#   VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_PROJECT_ID   Vercel token + ids of the smartexpiry-demo project
+name: Deploy Tier 1 (demo)
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      reseed:
+        description: Wipe the demo database and load fresh demo data
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy-tier1
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment:
+      name: tier1-demo
+      url: https://smartexpiry-demo.vercel.app
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ env.SHA }}" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "24" }
+      - run: corepack enable && pnpm install --frozen-lockfile --filter "@smartexpiry/db..." --filter "@smartexpiry/web..."
+
+      - name: Migrate the demo database${{ inputs.reseed && ' and reseed' || '' }}
+        env:
+          DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+          APP_DB_PASSWORD: ${{ secrets.APP_DB_PASSWORD }}
+        run: |
+          pnpm --filter @smartexpiry/shared build && pnpm --filter @smartexpiry/db build
+          cd packages/db && node scripts/provision.mjs ${{ inputs.reseed && '--seed' || '' }}
+
+      - name: Deploy the API on Render and wait for this commit
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          curl -fsS -X POST "$HOOK?ref=$SHA" > /dev/null
+          want=${SHA::7}
+          for i in $(seq 1 90); do
+            body=$(curl -fsS --max-time 20 https://smartexpiry-api.onrender.com/api/v1/health || true)
+            echo "$body" | grep -q "\"build\":\"$want\"" && echo "$body" | grep -q '"status":"ok"' && { echo "Live: $body"; exit 0; }
+            sleep 10
+          done
+          echo "The API didn't report build $want within 15 minutes: ${body:-no answer}" >&2; exit 1
+
+      - name: Deploy the web app on Vercel
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          pnpm deploy:web
+          cd apps/web/dist
+          npx --yes vercel@latest deploy --prod --yes --token "$VERCEL_TOKEN" > ../vercel-url.txt
+          cat ../vercel-url.txt
+
+      - name: Smoke test the demo
+        run: |
+          curl -fsS https://smartexpiry-demo.vercel.app/api/v1/health | grep -q '"status":"ok"'
+          test "$(curl -s -o /dev/null -w '%{http_code}' https://smartexpiry-demo.vercel.app/retail/reports)" = 200
+          echo "### Demo deployed: ${SHA::7}" >> "$GITHUB_STEP_SUMMARY"

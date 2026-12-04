@@ -1,0 +1,16 @@
+{
+  "name": "@smartexpiry/e2e",
+  "version": "0.11.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "e2e": "playwright test",
+    "report": "playwright show-report",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^26.6.11",
+    "typescript": "5.9.3"
+  }
+}

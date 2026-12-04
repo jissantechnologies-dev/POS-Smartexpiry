@@ -1,0 +1,257 @@
+# SmartExpiry Tier 2: one Indian-region VPS, many retailers (design §13, Phase 11).
+#
+#   cp .env.example .env            fill in every value marked REQUIRED
+#   docker compose up -d            migrate runs first, then the API replicas, worker and Caddy
+#   docker compose --profile monitoring up -d     + Prometheus, Grafana, Loki, Uptime Kuma
+#
+# Only Caddy publishes ports (80/443). Postgres, Redis and the API stay on the private network;
+# the monitoring UIs bind to 127.0.0.1 (reach them through an SSH tunnel). See docs/runbooks/.
+name: smartexpiry-tier2
+
+x-api-env: &api-env
+  NODE_ENV: production
+  APP_DATABASE_URL: postgresql://smartexpiry_app:${APP_DB_PASSWORD:?REQUIRED}@postgres:5432/smartexpiry
+  REDIS_URL: redis://:${REDIS_PASSWORD:?REQUIRED}@redis:6379/0
+  JWT_SECRET: ${JWT_SECRET:?REQUIRED}
+  METRICS_TOKEN: ${METRICS_TOKEN:?REQUIRED}
+  WEB_ORIGIN: https://${SITE_ADDRESS:?REQUIRED}
+  WEB_URL: https://${SITE_ADDRESS}
+  COOKIE_SECURE: "true"
+  TRUST_PROXY_HOPS: "1"
+  WORKERS: "off"
+  RATE_LIMIT_PER_MIN: ${RATE_LIMIT_PER_MIN:-600}
+  QUEUE_PREFIX: se
+  SMS_PROVIDER: ${SMS_PROVIDER:-console}
+  MSG91_AUTH_KEY: ${MSG91_AUTH_KEY:-}
+  MSG91_TEMPLATES: ${MSG91_TEMPLATES:-}
+  PUSH_PROVIDER: ${PUSH_PROVIDER:-console}
+  EXPO_ACCESS_TOKEN: ${EXPO_ACCESS_TOKEN:-}
+  FCM_SERVICE_ACCOUNT: ${FCM_SERVICE_ACCOUNT:-}
+  SMTP_URL: ${SMTP_URL:-}
+  MAIL_FROM: ${MAIL_FROM:-SmartExpiry <no-reply@smartexpiry.in>}
+  NOTIFY_TICK_SECONDS: "30"
+  DEMO_MODE: ${DEMO_MODE:-false}
+  OTP_DEV_ECHO: ${OTP_DEV_ECHO:-false}
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "20m", max-file: "5" }
+
+services:
+  postgres:
+    # Its own tag: app deploys never restart the database. A new tag here is planned maintenance.
+    image: ${IMAGE_REGISTRY:-ghcr.io/jissantechnologies-dev}/smartexpiry-postgres:${POSTGRES_IMAGE_TAG:-17}
+    restart: unless-stopped
+    # An init process as PID 1: anything pgBackRest leaves behind is reaped by it, not by the
+    # postmaster (which would take an unknown child exiting as a crash and restart the database).
+    init: true
+    shm_size: 256mb
+    env_file:
+      - path: backup.env
+        required: false
+    environment:
+      POSTGRES_DB: smartexpiry
+      POSTGRES_USER: smartexpiry
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?REQUIRED}
+      # pgBackRest. Where backups go (repo1 type, path, S3/R2 bucket and keys) is in backup.env;
+      # without it they go to the local pgbackrest volume, which is for testing only.
+      PGBACKREST_STANZA: main
+      PGBACKREST_PG1_PATH: /var/lib/postgresql/data
+      PGBACKREST_PG1_USER: smartexpiry
+      PGBACKREST_REPO1_CIPHER_TYPE: aes-256-cbc
+      PGBACKREST_REPO1_CIPHER_PASS: ${PGBACKREST_CIPHER_PASS:?REQUIRED}
+      PGBACKREST_REPO1_RETENTION_FULL: "4"
+      PGBACKREST_COMPRESS_TYPE: zst
+      # Synchronous archive-push: each WAL segment is in the repository before Postgres recycles it.
+      PGBACKREST_ARCHIVE_ASYNC: "n"
+      PGBACKREST_PROCESS_MAX: "2"
+      PGBACKREST_START_FAST: "y"
+      PGBACKREST_LOG_LEVEL_CONSOLE: info
+      PGBACKREST_LOG_LEVEL_FILE: "off"
+    # WAL leaves the server at least every 15 minutes (RPO 15 min for Tier 2).
+    command: >-
+      postgres
+      -c wal_level=replica -c archive_mode=on -c archive_timeout=900
+      -c archive_command='pgbackrest --stanza=main archive-push %p'
+      -c max_wal_senders=3
+      -c shared_buffers=${PG_SHARED_BUFFERS:-1GB} -c effective_cache_size=${PG_EFFECTIVE_CACHE:-3GB}
+      -c max_connections=200 -c log_min_duration_statement=500 -c log_lock_waits=on
+      -c password_encryption=scram-sha-256
+      -c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=top
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - pgbackrest:/var/lib/pgbackrest
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U smartexpiry -d smartexpiry"]
+      interval: 5s
+      retries: 30
+    logging: *logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # BullMQ needs noeviction; AOF keeps queued jobs across restarts.
+    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy noeviction --requirepass ${REDIS_PASSWORD:?REQUIRED}
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep PONG"]
+      interval: 5s
+      retries: 30
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    logging: *logging
+
+  # One-shot on every `up`: runtime role, migrations, then GST rates and the first Super Admin if missing.
+  migrate:
+    image: ${IMAGE_REGISTRY:-ghcr.io/jissantechnologies-dev}/smartexpiry-api:${IMAGE_TAG:-latest}
+    working_dir: /app/packages/db
+    command: ["node", "scripts/provision.mjs", "--bootstrap"]
+    environment:
+      DATABASE_URL: postgresql://smartexpiry:${POSTGRES_PASSWORD}@postgres:5432/smartexpiry
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+      MONITOR_DB_PASSWORD: ${MONITOR_DB_PASSWORD:-}
+      SUPERADMIN_EMAIL: ${SUPERADMIN_EMAIL:-}
+      SUPERADMIN_NAME: ${SUPERADMIN_NAME:-}
+      SUPERADMIN_MOBILE: ${SUPERADMIN_MOBILE:-}
+      SUPERADMIN_PASSWORD: ${SUPERADMIN_PASSWORD:-}
+    healthcheck: { disable: true }
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+    logging: *logging
+
+  api:
+    image: ${IMAGE_REGISTRY:-ghcr.io/jissantechnologies-dev}/smartexpiry-api:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment: *api-env
+    deploy:
+      replicas: ${API_REPLICAS:-2}
+      resources: { limits: { memory: 768m } }
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    logging: *logging
+
+  worker:
+    image: ${IMAGE_REGISTRY:-ghcr.io/jissantechnologies-dev}/smartexpiry-api:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    command: ["node", "--enable-source-maps", "apps/api/dist/worker.js"]
+    environment: *api-env
+    healthcheck: { disable: true }
+    deploy:
+      resources: { limits: { memory: 768m } }
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    logging: *logging
+
+  caddy:
+    image: ${IMAGE_REGISTRY:-ghcr.io/jissantechnologies-dev}/smartexpiry-web:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    ports: ["${HTTP_PORT:-80}:80", "${HTTPS_PORT:-443}:${HTTPS_PORT:-443}", "${HTTPS_PORT:-443}:${HTTPS_PORT:-443}/udp"]
+    environment:
+      SITE_ADDRESS: ${CADDY_SITE:-${SITE_ADDRESS}}
+      ACME_EMAIL: ${ACME_EMAIL:-ops@smartexpiry.in}
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [api]
+    logging: *logging
+
+  # ------------------------------------------------------------------ monitoring (profile)
+  prometheus:
+    profiles: [monitoring]
+    image: prom/prometheus:v3.5.0
+    restart: unless-stopped
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=30d", "--web.enable-lifecycle"]
+    ports: ["127.0.0.1:9090:9090"]
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - promdata:/prometheus
+    secrets: [metrics_token]
+    logging: *logging
+
+  grafana:
+    profiles: [monitoring]
+    image: grafana/grafana-oss:12.1.0
+    restart: unless-stopped
+    ports: ["127.0.0.1:3001:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?REQUIRED}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - ./monitoring/grafana:/etc/grafana/provisioning:ro
+      - grafanadata:/var/lib/grafana
+    logging: *logging
+
+  loki:
+    profiles: [monitoring]
+    image: grafana/loki:3.5.3
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/loki.yml"]
+    volumes:
+      - ./monitoring/loki.yml:/etc/loki/loki.yml:ro
+      - lokidata:/loki
+    logging: *logging
+
+  alloy:
+    profiles: [monitoring]
+    image: grafana/alloy:v1.10.0
+    restart: unless-stopped
+    command: ["run", "/etc/alloy/config.alloy", "--storage.path=/var/lib/alloy"]
+    volumes:
+      - ./monitoring/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    logging: *logging
+
+  node-exporter:
+    profiles: [monitoring]
+    image: prom/node-exporter:v1.9.1
+    restart: unless-stopped
+    command: ["--path.rootfs=/host", "--collector.textfile.directory=/host/var/lib/node_exporter/textfile"]
+    pid: host
+    volumes: ["/:/host:ro,rslave"]
+    logging: *logging
+
+  postgres-exporter:
+    profiles: [monitoring]
+    image: prometheuscommunity/postgres-exporter:v0.17.1
+    restart: unless-stopped
+    environment:
+      # Statistics only (pg_monitor), created by migrate from MONITOR_DB_PASSWORD.
+      DATA_SOURCE_NAME: postgresql://smartexpiry_monitor:${MONITOR_DB_PASSWORD:-unset}@postgres:5432/smartexpiry?sslmode=disable
+    logging: *logging
+
+  redis-exporter:
+    profiles: [monitoring]
+    image: oliver006/redis_exporter:v1.75.0
+    restart: unless-stopped
+    environment:
+      REDIS_ADDR: redis://redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    logging: *logging
+
+  uptime-kuma:
+    profiles: [monitoring]
+    image: louislam/uptime-kuma:1
+    restart: unless-stopped
+    ports: ["127.0.0.1:3002:3001"]
+    volumes: [kumadata:/app/data]
+    logging: *logging
+
+secrets:
+  metrics_token:
+    environment: METRICS_TOKEN
+
+volumes:
+  pgdata:
+  pgbackrest:
+  redisdata:
+  caddy_data:
+  caddy_config:
+  promdata:
+  grafanadata:
+  lokidata:
+  kumadata:

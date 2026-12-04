@@ -11,6 +11,10 @@
     "./seed": {
       "types": "./dist/seed.d.ts",
       "default": "./dist/seed.js"
+    },
+    "./bootstrap": {
+      "types": "./dist/bootstrap.d.ts",
+      "default": "./dist/bootstrap.js"
     }
   },
   "scripts": {
@@ -21,7 +25,8 @@
     "migrate:dev": "prisma migrate dev",
     "seed": "node --env-file-if-exists=../../.env dist/seed.js",
     "reset": "prisma migrate reset --force",
-    "provision": "node --env-file=../../.env.deploy scripts/provision.mjs"
+    "provision": "node --env-file=../../.env.deploy scripts/provision.mjs",
+    "bootstrap": "node --env-file-if-exists=../../.env dist/bootstrap.js"
   },
   "dependencies": {
     "@node-rs/argon2": "2.2.2",

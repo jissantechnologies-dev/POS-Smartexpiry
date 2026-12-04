@@ -1,11 +1,10 @@
 import { Body, Controller, Get, Headers, HttpCode, Inject, Post, Req, Res } from "@nestjs/common";
 import { ApiBearerAuth, ApiCookieAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
-import { Throttle } from "@nestjs/throttler";
 import type { Request, Response } from "express";
 import { CONFIG, type AppConfig } from "../config.js";
 import { requestContext, type Principal, type StaffPrincipal } from "../common/context.js";
 import { Problems } from "../common/problem.js";
-import { AllowInactiveTenant, Audience, CurrentPrincipal, Public } from "./decorators.js";
+import { AllowInactiveTenant, CredentialLimit, Audience, CurrentPrincipal, Public } from "./decorators.js";
 import { LoginDto, PinLoginDto, OtpRequestDto, OtpVerifyDto, PasswordResetDto, SwitchTenantDto } from "./auth.dto.js";
 import { AuthService } from "./auth.service.js";
 import { PrincipalService } from "./principal.service.js";
@@ -53,14 +52,14 @@ export class AuthController {
   }
 
   @Public() @Post("login") @HttpCode(200)
-  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @CredentialLimit(60)
   @ApiOperation({ summary: "Staff sign-in with email or mobile and password" })
   async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: Response) {
     return this.respond(res, await this.auth.login(dto.login, dto.password));
   }
 
   @Public() @Post("pin") @HttpCode(200)
-  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @CredentialLimit(60)
   @ApiOperation({ summary: "Cashier sign-in with a PIN on a paired till (x-terminal-token header)" })
   async pin(@Body() dto: PinLoginDto, @Headers("x-terminal-token") token: string | undefined, @Res({ passthrough: true }) res: Response) {
     return this.respond(res, await this.auth.pinLogin(token, dto.userId, dto.pin));
@@ -103,21 +102,21 @@ export class AuthController {
   }
 
   @Public() @Post("otp") @HttpCode(200)
-  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @CredentialLimit(30)
   @ApiOperation({ summary: "Send a one-time code by SMS (customer sign-in, registration, password reset)" })
   otp(@Body() dto: OtpRequestDto) {
     return this.auth.requestOtp(dto.mobile, dto.purpose);
   }
 
   @Public() @Post("password/reset") @HttpCode(204)
-  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @CredentialLimit(30)
   @ApiOperation({ summary: "Reset a staff password with an SMS code; ends all sessions" })
   async resetPassword(@Body() dto: PasswordResetDto) {
     await this.auth.resetPassword(dto.mobile, dto.code, dto.newPassword);
   }
 
   @Public() @Post("customer/verify") @HttpCode(200)
-  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @CredentialLimit(60)
   @ApiOperation({ summary: "Customer sign-in or sign-up with the SMS code" })
   async customerVerify(@Body() dto: OtpVerifyDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     return this.respond(res, await this.auth.customerVerify(dto.mobile, dto.code, dto.name), req);

@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { permissionsFor, type RoleAssignment, type StaffRole } from "@smartexpiry/shared";
+import type { Tx } from "@smartexpiry/db";
 import { DbService } from "../db/db.service.js";
 import type { StaffPrincipal } from "../common/context.js";
 
@@ -10,14 +11,26 @@ export interface Membership {
   roles: { role: StaffRole; storeId: string | null; storeName: string | null }[];
 }
 
+/** A session family is live while one of its refresh tokens is unrevoked and unexpired. refresh_tokens has no RLS. */
+export async function sessionLive(tx: Tx, familyId: string): Promise<boolean> {
+  return (await tx.refreshToken.count({ where: { familyId, revokedAt: null, expiresAt: { gt: new Date() } } })) > 0;
+}
+
 /** Loads who a staff user is, fresh from the database, so role changes apply at once. */
 @Injectable()
 export class PrincipalService {
   constructor(private readonly db: DbService) {}
 
   /** Returns null when the user is gone or deactivated. */
-  async loadStaff(userId: string, requestedTenant: string | null, sessionFamily: string): Promise<StaffPrincipal | null> {
-    return this.db.as({ userId }, async (tx) => {
+  /**
+   * With `checkSession`, also confirms the session family is live in the same transaction (the auth
+   * guard runs this on every request, so one round trip fewer matters) and answers "ended" if not.
+   */
+  async loadStaff(userId: string, requestedTenant: string | null, sessionFamily: string): Promise<StaffPrincipal | null>;
+  async loadStaff(userId: string, requestedTenant: string | null, sessionFamily: string, opts: { checkSession: true }): Promise<StaffPrincipal | null | "ended">;
+  async loadStaff(userId: string, requestedTenant: string | null, sessionFamily: string, opts: { checkSession?: boolean } = {}): Promise<StaffPrincipal | null | "ended"> {
+    return this.db.as({ userId }, async (tx): Promise<StaffPrincipal | null | "ended"> => {
+      if (opts.checkSession && !(await sessionLive(tx, sessionFamily))) return "ended";
       const user = await tx.user.findUnique({ where: { id: userId }, select: { id: true, name: true, isActive: true } });
       if (!user || !user.isActive) return null;
       // Oldest first, so the default business at sign-in is stable: the one the person joined first.

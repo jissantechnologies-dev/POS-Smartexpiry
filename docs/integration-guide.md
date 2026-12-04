@@ -2,7 +2,7 @@
 
 This guide is for developers who connect an existing billing system (GoFrugal, Marg, Busy, a custom till) to SmartExpiry. Your POS sends each completed bill. SmartExpiry matches the items to the retailer's catalogue, takes the stock from the right batches, and keeps the batch and expiry. The retailer then gets expiry alerts and customer reminders without changing their tills.
 
-The live, machine-readable reference is the OpenAPI page at `/docs` on the API host, under the tag **integration (for POS vendors)**. A working sample connector and a webhook receiver are in [`examples/sample-connector`](../examples/sample-connector).
+The live, machine-readable reference is the OpenAPI page at `/docs` on the API host (on the demo and in development; a production server shows it only with `API_DOCS=on`), under the tag **integration (for POS vendors)**. A working sample connector and a webhook receiver are in [`examples/sample-connector`](../examples/sample-connector).
 
 ## 1. Get credentials
 

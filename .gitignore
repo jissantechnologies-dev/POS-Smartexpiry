@@ -13,3 +13,8 @@ test-results
 .vercel
 *.tsbuildinfo
 packages/db/src/generated
+
+# Tier 2 server files (Phase 11)
+infra/tier2/backup.env
+infra/tier2/.deploy-state
+infra/tier2/drills/

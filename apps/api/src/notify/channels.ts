@@ -31,8 +31,17 @@ export abstract class SmsSender {
 export class ConsoleSms extends SmsSender {
   readonly name = "console";
   private readonly log = new Logger("SMS");
+  /**
+   * `redact` (production outside demo mode): codes never reach the logs, which are shipped and kept
+   * (Loki, 30 days); anyone reading them could sign in as the shopper.
+   */
+  constructor(private readonly redact = false) {
+    super();
+    if (redact) this.log.warn("SMS_PROVIDER=console in production: no text messages are delivered. Set up MSG91 (docs/runbooks/tier2-setup.md).");
+  }
   async send(mobile: string, msg: SmsMessage) {
-    this.log.log(`to ${mobile.slice(0, 5)}*****${mobile.slice(-2)} [${msg.key}]: ${msg.text}`);
+    const text = this.redact ? msg.text.replace(/\d{4,8}/g,(d) => "•".repeat(d.length)) : msg.text;
+    this.log.log(`to ${mobile.slice(0, 5)}*****${mobile.slice(-2)} [${msg.key}]: ${text}`);
   }
 }
 
@@ -67,7 +76,7 @@ export class Msg91Sms extends SmsSender {
 }
 
 export function smsSenderFactory(config: AppConfig): SmsSender {
-  return config.sms.provider === "msg91" ? new Msg91Sms(config.sms.msg91AuthKey!, config.sms.msg91Templates) : new ConsoleSms();
+  return config.sms.provider === "msg91" ? new Msg91Sms(config.sms.msg91AuthKey!, config.sms.msg91Templates) : new ConsoleSms(config.isProduction && !config.demoMode);
 }
 
 /* ------------------------------------------------------------------ push */
